@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="apps/desktop/renderer/public/logo.svg" width="72" alt="MerakCode" />
+  <img src="docs/assets/logo.svg" width="72" alt="MerakCode" />
 </p>
 
 <h1 align="center">MerakCode</h1>

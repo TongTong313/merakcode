@@ -1,24 +1,19 @@
+# OS & Editor
 .DS_Store
-node_modules
 .worktrees
 .env
 .idea
 .vscode
 *~
 tmp
-dist
-dist.previous-*
-ts-dist
-.turbo
-target
 logs/
-
-# Desktop installers and packaging staging
-apps/desktop/main/release
-apps/desktop/main/.package
-
-# Large archives stay out of the repo (git add -f if one really belongs here)
 *.tar.gz
+
+# Go build & test outputs
+*.test
+*.out
+/merak-dev
+/merak-dev.exe
 
 # Local tool state
 .claude/
@@ -29,8 +24,5 @@ apps/desktop/main/.package
 .agents
 .merakcode
 
-# Build cache (downloaded Node releases and so on)
-.cache
-
-# Maintainer-only terms for pnpm check:brand
-script/check-brand.private
+# Private design plans synced via separate private repo
+docs/plan/

@@ -1,8 +1,0 @@
-{
-  "$schema": "https://json.schemastore.org/tsconfig",
-  "extends": "../../../tsconfig.base.json",
-  "compilerOptions": {
-    "lib": ["ESNext", "DOM"]
-  },
-  "include": ["src", "script", "test", "e2e", "playwright.config.ts", "../renderer/src/desktop/bridge-contract.ts"]
-}
