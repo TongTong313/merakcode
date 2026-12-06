@@ -24,6 +24,7 @@ var allowedInternalDeps = map[string][]string{
 	"internal/engine/contexts/memories": {"internal/engine/messages"},
 	"internal/engine/providers":         {"internal/engine/messages"},
 	"internal/engine/providers/openai":  {"internal/engine/messages", "internal/engine/providers"},
+	"internal/engine/providers/catalog": {"internal/engine/providers", "internal/engine/providers/openai"},
 	"internal/engine/contexts":          {"internal/engine/messages", "internal/engine/providers"},
 	"internal/engine/sessions":          {"internal/engine/messages", "internal/engine/contexts/memories"},
 	"internal/engine/tasks":             {"internal/engine/messages", "internal/engine/sessions"},
@@ -33,7 +34,7 @@ var allowedInternalDeps = map[string][]string{
 	},
 	"sdk":     {"internal/engine/"},
 	"runtime": {"sdk"},
-	// Phase 07 uses this command to exercise the engine. Switch it to sdk in Phase 08.
+	// Phase 09 uses this command to exercise the engine. Switch it to sdk in Phase 10.
 	"cmd/merak-dev": {"internal/engine/"},
 }
 
@@ -158,6 +159,7 @@ func TestPackageRegistration(t *testing.T) {
 
 func TestVendorSDKIsolation(t *testing.T) {
 	const vendor = "github.com/openai/openai-go"
+	checkImport(t, "internal/engine/providers/catalog", vendor+"/v3", "vendor leak")
 	checkImport(t, "internal/engine/agents", vendor+"/v3", "vendor leak")
 	checkImport(t, "internal/engine/providers/openai", vendor+"/v3/option", "")
 	checkImport(t, "cmd/example", vendor, "vendor leak")
