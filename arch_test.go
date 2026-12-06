@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,17 +18,28 @@ const modulePath = "github.com/TongTong313/merakcode"
 
 // Dependencies are exact module-relative package paths. A trailing slash permits a subtree.
 var allowedInternalDeps = map[string][]string{
-	"internal/engine/messages":          {},
-	"internal/engine/tools":             {},
-	"internal/engine/tools/builtin":     {"internal/engine/tools"},
-	"internal/engine/events":            {"internal/engine/messages"},
-	"internal/engine/contexts/memories": {"internal/engine/messages"},
-	"internal/engine/providers":         {"internal/engine/messages"},
-	"internal/engine/providers/openai":  {"internal/engine/messages", "internal/engine/providers"},
-	"internal/engine/providers/catalog": {"internal/engine/providers", "internal/engine/providers/openai"},
-	"internal/engine/contexts":          {"internal/engine/messages", "internal/engine/providers"},
-	"internal/engine/sessions":          {"internal/engine/messages", "internal/engine/contexts/memories"},
-	"internal/engine/tasks":             {"internal/engine/messages", "internal/engine/sessions"},
+	"internal/engine/messages":                   {},
+	"internal/engine/tools":                      {},
+	"internal/engine/tools/builtin":              {"internal/engine/tools"},
+	"internal/engine/events":                     {"internal/engine/messages"},
+	"internal/engine/contexts/memories":          {"internal/engine/messages"},
+	"internal/engine/providers":                  {"internal/engine/messages"},
+	"internal/engine/providers/openai":           {"internal/engine/messages", "internal/engine/providers"},
+	"internal/engine/providers/openaicompatible": {"internal/engine/messages", "internal/engine/providers"},
+	"internal/engine/providers/deepseek":         {"internal/engine/messages", "internal/engine/providers"},
+	"internal/engine/providers/siliconflow":      {"internal/engine/messages", "internal/engine/providers"},
+	"internal/engine/providers/bailian":          {"internal/engine/messages", "internal/engine/providers"},
+	"internal/engine/providers/catalog": {
+		"internal/engine/providers",
+		"internal/engine/providers/openai",
+		"internal/engine/providers/bailian",
+		"internal/engine/providers/siliconflow",
+		"internal/engine/providers/deepseek",
+		"internal/engine/providers/openaicompatible",
+	},
+	"internal/engine/contexts": {"internal/engine/messages", "internal/engine/providers"},
+	"internal/engine/sessions": {"internal/engine/messages", "internal/engine/contexts/memories"},
+	"internal/engine/tasks":    {"internal/engine/messages", "internal/engine/sessions"},
 	"internal/engine/agents": {
 		"internal/engine/messages", "internal/engine/events", "internal/engine/providers",
 		"internal/engine/tools", "internal/engine/contexts", "internal/engine/sessions", "internal/engine/tasks",
@@ -38,9 +50,15 @@ var allowedInternalDeps = map[string][]string{
 	"cmd/merak-dev": {"internal/engine/"},
 }
 
-// Only the provider adapter may depend on its vendor's Go SDK.
-var vendorOnlyPackage = map[string]string{
-	"github.com/openai/openai-go": "internal/engine/providers/openai",
+// Only registered adapters may depend on their vendor's Go SDK.
+var vendorAllowedPackages = map[string][]string{
+	"github.com/openai/openai-go": {
+		"internal/engine/providers/openai",
+		"internal/engine/providers/openaicompatible",
+		"internal/engine/providers/deepseek",
+		"internal/engine/providers/siliconflow",
+		"internal/engine/providers/bailian",
+	},
 }
 
 func validateImports(root string) error {
@@ -80,9 +98,9 @@ func validateImports(root string) error {
 }
 
 func checkDependency(pkg, dependency string, allowed []string, registered bool) error {
-	for vendor, adapter := range vendorOnlyPackage {
-		if inPackageTree(dependency, vendor) && pkg != adapter {
-			return fmt.Errorf("vendor leak: only %s may import %s", adapter, dependency)
+	for vendor, adapters := range vendorAllowedPackages {
+		if inPackageTree(dependency, vendor) && !slices.Contains(adapters, pkg) {
+			return fmt.Errorf("vendor leak: %s must not import %s", pkg, dependency)
 		}
 	}
 	if !inPackageTree(dependency, modulePath) {
@@ -155,6 +173,19 @@ func TestPackageRegistration(t *testing.T) {
 		checkImport(t, "cmd/merak-dev", modulePath+"/internal/engine/messages", "")
 		checkImport(t, "cmd/merak-dev/child", modulePath+"/internal/engine/messages", "use sdk")
 	})
+}
+
+func TestPeerAdapterIsolation(t *testing.T) {
+	const base = "internal/engine/providers/"
+	peers := []string{"openai", "bailian", "siliconflow", "deepseek", "openaicompatible"}
+	for _, peer := range peers {
+		checkImport(t, base+peer, "github.com/openai/openai-go/v3/option", "")
+		for _, other := range peers {
+			if other != peer {
+				checkImport(t, base+peer, modulePath+"/"+base+other, "architecture violation")
+			}
+		}
+	}
 }
 
 func TestVendorSDKIsolation(t *testing.T) {

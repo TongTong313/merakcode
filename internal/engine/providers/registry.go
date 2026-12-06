@@ -14,7 +14,13 @@ import (
 // Protocol identifies a registered provider protocol implementation.
 type Protocol string
 
-const ProtocolOpenAI Protocol = "openai"
+const (
+	ProtocolOpenAI           Protocol = "openai"
+	ProtocolBailian          Protocol = "bailian"
+	ProtocolSiliconFlow      Protocol = "siliconflow"
+	ProtocolDeepSeek         Protocol = "deepseek"
+	ProtocolOpenAICompatible Protocol = "openai-compatible"
+)
 
 var (
 	// ErrProviderNotFound indicates that the requested preset ID is unregistered.
