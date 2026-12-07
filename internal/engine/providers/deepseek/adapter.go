@@ -16,21 +16,26 @@ import (
 	"github.com/TongTong313/merakcode/internal/engine/providers"
 )
 
-func buildParams(request providers.Request, defaultModel string) (sdk.ChatCompletionNewParams, error) {
+// toDeepSeekRequest translates a vendor-neutral request into Chat Completions parameters.
+// A blank request model selects the client's default model.
+func toDeepSeekRequest(request providers.Request, defaultModel string) (sdk.ChatCompletionNewParams, error) {
 	var params sdk.ChatCompletionNewParams
 	params.Model = cmp.Or(strings.TrimSpace(request.Model), defaultModel)
+	// The system prompt precedes all conversation history.
 	if request.SystemPrompt != "" {
 		params.Messages = append(params.Messages, sdk.SystemMessage(request.SystemPrompt))
 	}
+	// Expand history in order, including messages with multiple tool results.
 	for _, message := range request.Messages {
-		converted, err := messageParams(message)
+		converted, err := toDeepSeekMessages(message)
 		if err != nil {
 			return params, err
 		}
 		params.Messages = append(params.Messages, converted...)
 	}
+	// Register each callable function with its parameter schema.
 	for _, tool := range request.Tools {
-		schema, err := toolSchema(tool)
+		schema, err := toDeepSeekToolSchema(tool)
 		if err != nil {
 			return params, err
 		}
@@ -49,7 +54,8 @@ func buildParams(request providers.Request, defaultModel string) (sdk.ChatComple
 	return params, nil
 }
 
-func toolSchema(tool providers.ToolSpec) (sdk.FunctionParameters, error) {
+// toDeepSeekToolSchema parses a JSON object schema. Blank input describes an object with no declared properties.
+func toDeepSeekToolSchema(tool providers.ToolSpec) (sdk.FunctionParameters, error) {
 	if len(bytes.TrimSpace(tool.Parameters)) == 0 {
 		return sdk.FunctionParameters{"type": "object", "properties": map[string]any{}}, nil
 	}
@@ -68,13 +74,14 @@ func toolSchema(tool providers.ToolSpec) (sdk.FunctionParameters, error) {
 	return schema, nil
 }
 
-// A tool-result message can expand into several wire messages, one per call ID.
-func messageParams(message messages.Message) ([]sdk.ChatCompletionMessageParamUnion, error) {
+// toDeepSeekMessages converts a conversation message into Chat Completions messages for its role.
+func toDeepSeekMessages(message messages.Message) ([]sdk.ChatCompletionMessageParamUnion, error) {
 	var converted sdk.ChatCompletionMessageParamUnion
 	switch message.Role {
 	case messages.RoleSystem:
 		converted = sdk.SystemMessage(message.TextContent())
 	case messages.RoleUser:
+		// Prefix summaries so they are distinguishable from ordinary user input.
 		text := message.TextContent()
 		for _, part := range message.Parts {
 			if part.Type == messages.PartSummary {
@@ -84,6 +91,7 @@ func messageParams(message messages.Message) ([]sdk.ChatCompletionMessageParamUn
 		}
 		converted = sdk.UserMessage(text)
 	case messages.RoleAssistant:
+		// Replay text and tool calls while keeping private reasoning out of the request.
 		var assistant sdk.ChatCompletionAssistantMessageParam
 		if text := message.TextContent(); text != "" {
 			assistant.Content.OfString = sdk.String(text)
@@ -94,13 +102,14 @@ func messageParams(message messages.Message) ([]sdk.ChatCompletionMessageParamUn
 					ID: call.ID,
 					Function: sdk.ChatCompletionMessageFunctionToolCallFunctionParam{
 						Name:      call.Name,
-						Arguments: toolArguments(string(call.Arguments)),
+						Arguments: normalizeToolArguments(string(call.Arguments)),
 					},
 				},
 			})
 		}
 		converted.OfAssistant = &assistant
 	case messages.RoleTool:
+		// Each result needs its own wire message keyed by tool_call_id.
 		var results []sdk.ChatCompletionMessageParamUnion
 		for _, part := range message.Parts {
 			if part.Type != messages.PartToolResult {
@@ -119,14 +128,15 @@ func messageParams(message messages.Message) ([]sdk.ChatCompletionMessageParamUn
 	return []sdk.ChatCompletionMessageParamUnion{converted}, nil
 }
 
-func toolArguments(raw string) string {
+// normalizeToolArguments trims JSON arguments and uses an empty object for blank input.
+func normalizeToolArguments(raw string) string {
 	if args := strings.TrimSpace(raw); args != "" {
 		return args
 	}
 	return "{}"
 }
 
-// Gateways use either extension for reasoning, independently of text content.
+// extractReasoningDelta reads the reasoning_content and reasoning extensions in preference order.
 func extractReasoningDelta(fields map[string]respjson.Field) string {
 	for _, key := range []string{"reasoning_content", "reasoning"} {
 		if field, ok := fields[key]; ok {
@@ -139,11 +149,14 @@ func extractReasoningDelta(fields map[string]respjson.Field) string {
 	return ""
 }
 
-func buildAssistantMessage(accumulator *sdk.ChatCompletionAccumulator, reasoning string) messages.Message {
+// fromDeepSeekResponse assembles the assistant message from the completed stream.
+func fromDeepSeekResponse(accumulator *sdk.ChatCompletionAccumulator, reasoning string) messages.Message {
 	message := messages.Message{ID: messages.NewID("msg"), Role: messages.RoleAssistant, CreatedAt: time.Now().UTC()}
+	// Reasoning precedes the selected reply's text and tool calls.
 	if reasoning != "" {
 		message.Parts = append(message.Parts, messages.Part{Type: messages.PartReasoning, Text: reasoning})
 	}
+	// A stream may finish without any choices.
 	if len(accumulator.Choices) > 0 {
 		reply := accumulator.Choices[0].Message
 		if reply.Content != "" {
@@ -153,10 +166,11 @@ func buildAssistantMessage(accumulator *sdk.ChatCompletionAccumulator, reasoning
 			message.Parts = append(message.Parts, messages.Part{Type: messages.PartToolCall, ToolCall: &messages.ToolCall{
 				ID:        call.ID,
 				Name:      call.Function.Name,
-				Arguments: json.RawMessage(toolArguments(call.Function.Arguments)),
+				Arguments: json.RawMessage(normalizeToolArguments(call.Function.Arguments)),
 			}})
 		}
 	}
+	// Leave usage unset unless the response reports a nonzero token count.
 	usage := accumulator.Usage
 	if usage.PromptTokens > 0 || usage.CompletionTokens > 0 || usage.TotalTokens > 0 {
 		message.Usage = &messages.Usage{
@@ -168,7 +182,7 @@ func buildAssistantMessage(accumulator *sdk.ChatCompletionAccumulator, reasoning
 	return message
 }
 
-// Keep the original error chain unless it contains the configured key.
+// sanitizeError preserves the error chain unless the message would disclose the API key.
 func sanitizeError(err error, apiKey string) error {
 	if apiKey != "" && strings.Contains(err.Error(), apiKey) {
 		return errors.New(strings.ReplaceAll(err.Error(), apiKey, "[REDACTED]"))

@@ -68,7 +68,7 @@ func TestCatalogStreams(t *testing.T) {
 			config := providers.ClientConfig{APIKey: "test-key", BaseURL: server.URL + "/v1"}
 			if scenario.id == "gateway" {
 				if err := registry.RegisterPreset(providers.Preset{
-					ID: "gateway", Protocol: providers.ProtocolOpenAI, BaseURL: server.URL + "/v1",
+					ID: "gateway", Protocol: providers.ProtocolOpenAICompatible, BaseURL: server.URL + "/v1",
 					DefaultModel: "gateway-model", ExtraHeaders: map[string]string{"X-Route": "custom"},
 					AllowEmptyAPIKey: true, DisableIncludeUsage: true,
 				}); err != nil {
@@ -121,9 +121,16 @@ func newStreamServer(t *testing.T, model, limitField, route string, includeUsage
 		}
 		_, completionLimit := body["max_completion_tokens"]
 		_, legacyLimit := body["max_tokens"]
-		_, streamOptions := body["stream_options"]
-		if completionLimit == legacyLimit || streamOptions != includeUsage {
-			t.Errorf("unexpected token or usage options in %+v", body)
+		options, hasOptions := body["stream_options"]
+		if completionLimit == legacyLimit {
+			t.Errorf("expected exactly one token limit in %+v", body)
+		}
+		if includeUsage {
+			if !reflect.DeepEqual(options, map[string]any{"include_usage": true}) {
+				t.Errorf("stream_options = %v, want include_usage enabled", options)
+			}
+		} else if hasOptions {
+			t.Errorf("unexpected stream_options: %v", options)
 		}
 		writer.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(writer, `data: {"id":"reply","choices":[{"index":0,"delta":{"reasoning_content":"thinking","content":"hello"},"finish_reason":"stop"}]}
@@ -139,7 +146,7 @@ func TestCloudBuildRequiresKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"bailian", "deepseek", "siliconflow"} {
+	for _, id := range []string{"openai", "bailian", "deepseek", "siliconflow"} {
 		t.Run(id, func(t *testing.T) {
 			client, err := registry.Build(id, providers.ClientConfig{})
 			if client != nil || err == nil || err.Error() != id+": api key is required" {
@@ -147,6 +154,38 @@ func TestCloudBuildRequiresKey(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOpenAICloudPreset(t *testing.T) {
+	server := newStreamServer(t, "cloud-model", "max_tokens", "", true)
+	defer server.Close()
+	registry, err := catalog.NewRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = registry.RegisterPreset(providers.Preset{
+		ID: "cloud", Protocol: providers.ProtocolOpenAI, BaseURL: server.URL + "/v1",
+		DefaultModel: "cloud-model", AllowEmptyAPIKey: true, DisableIncludeUsage: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("requires key despite preset", func(t *testing.T) {
+		client, err := registry.Build("cloud", providers.ClientConfig{})
+		if client != nil || err == nil || err.Error() != "openai: api key is required" {
+			t.Fatalf("Build without key = %v, %v", client, err)
+		}
+	})
+	t.Run("requests usage despite preset", func(t *testing.T) {
+		client, err := registry.Build("cloud", providers.ClientConfig{APIKey: "test-key"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, err := client.Stream(t.Context(), providers.Request{MaxTokens: 256}, nil)
+		if err != nil || reply.TextContent() != "hello" {
+			t.Fatalf("cloud stream = %q, %v", reply.TextContent(), err)
+		}
+	})
 }
 
 func TestCustomLocalProvider(t *testing.T) {

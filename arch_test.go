@@ -46,7 +46,7 @@ var allowedInternalDeps = map[string][]string{
 	},
 	"sdk":     {"internal/engine/"},
 	"runtime": {"sdk"},
-	// Phase 09 uses this command to exercise the engine. Switch it to sdk in Phase 10.
+	// Phase 10 uses this command to exercise the engine. Switch it to sdk in Phase 11.
 	"cmd/merak-dev": {"internal/engine/"},
 }
 

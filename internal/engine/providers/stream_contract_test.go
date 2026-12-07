@@ -20,6 +20,7 @@ import (
 	"github.com/TongTong313/merakcode/internal/engine/providers"
 	"github.com/TongTong313/merakcode/internal/engine/providers/bailian"
 	"github.com/TongTong313/merakcode/internal/engine/providers/deepseek"
+	"github.com/TongTong313/merakcode/internal/engine/providers/openai"
 	"github.com/TongTong313/merakcode/internal/engine/providers/openaicompatible"
 	"github.com/TongTong313/merakcode/internal/engine/providers/siliconflow"
 )
@@ -30,6 +31,12 @@ func TestPeerStreamContract(t *testing.T) {
 		name  string
 		build contractClient
 	}{
+		{"openai", func(config providers.ClientConfig) (providers.Provider, error) {
+			return openai.NewClient(openai.Config{
+				APIKey: config.APIKey, BaseURL: config.BaseURL, DefaultModel: config.DefaultModel,
+				ExtraHeaders: config.ExtraHeaders, HTTPClient: config.HTTPClient, MaxRetries: config.MaxRetries,
+			})
+		}},
 		{"bailian", func(config providers.ClientConfig) (providers.Provider, error) {
 			return bailian.NewClient(bailian.Config{
 				APIKey: config.APIKey, BaseURL: config.BaseURL, DefaultModel: config.DefaultModel,

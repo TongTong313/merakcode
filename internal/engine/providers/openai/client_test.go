@@ -1,131 +1,73 @@
 package openai_test
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
-
-	"github.com/google/uuid"
 
 	"github.com/TongTong313/merakcode/internal/engine/messages"
 	"github.com/TongTong313/merakcode/internal/engine/providers"
 	"github.com/TongTong313/merakcode/internal/engine/providers/openai"
 )
 
-func TestRequestTranslation(t *testing.T) {
+func TestStream(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "POST" || r.URL.Path != "/v1/chat/completions" {
-			t.Errorf("unexpected route %s %s", r.Method, r.URL.Path)
-		}
-		if r.Header.Get("X-Project") != "merak" || r.Header.Get("Authorization") != "Bearer test-key" {
-			t.Error("request headers do not match configuration")
-		}
-		var got, want any
-		wire := json.NewDecoder(r.Body)
-		wire.UseNumber()
-		if err := wire.Decode(&got); err != nil {
-			t.Error(err)
-			return
-		}
-		fixture := json.NewDecoder(strings.NewReader(`{
-   "model":"custom","messages":[
-    {"role":"system","content":"rules"},{"role":"system","content":"history"},
-    {"role":"user","content":"hello"},{"role":"user","content":"[Conversation Summary]\nprevious"},
-    {"role":"assistant","content":"checking","tool_calls":[
-      {"type":"function","id":"a","function":{"name":"read","arguments":"{\"n\":2}"}},
-      {"type":"function","id":"b","function":{"name":"list","arguments":"{}"}}]},
-    {"role":"tool","content":"first","tool_call_id":"a"},{"role":"tool","content":"second","tool_call_id":"b"}],
-    "tools":[{"type":"function","function":{"name":"read","description":"read file","parameters":{"type":"object","required":["n"],"properties":{"n":{"const":9007199254740993}}}}},
-     {"type":"function","function":{"name":"list","description":"list files","parameters":{"type":"object","properties":{}}}},
-     {"type":"function","function":{"name":"status","description":"show status","parameters":{"type":"object","properties":{}}}}],
-    "max_tokens":12,"temperature":0,"stream":true,"stream_options":{"include_usage":true}
-  }`))
-		fixture.UseNumber()
-		if err := fixture.Decode(&want); err != nil {
-			t.Error(err)
-			return
-		}
-		if !reflect.DeepEqual(got, want) {
-			t.Errorf("request body = %#v, want %#v", got, want)
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, "data: [DONE]\n\n")
-	}))
-	defer server.Close()
-	client, err := openai.NewClient(openai.Config{
-		BaseURL:      server.URL + "/v1///",
-		APIKey:       " test-key ",
-		DefaultModel: "fallback",
-		ExtraHeaders: map[string]string{"X-Project": "merak"},
-		HTTPClient:   server.Client(),
-		MaxRetries:   new(0),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var provider providers.Provider = client
-	_, err = provider.Stream(t.Context(), providers.Request{
-		Model:        " custom ",
-		SystemPrompt: "rules",
-		MaxTokens:    12,
-		Temperature:  new(0.0),
-		Messages: []messages.Message{
-			{Role: messages.RoleSystem, Parts: []messages.Part{{Type: messages.PartText, Text: "history"}}},
-			messages.NewUserText("hello"),
-			messages.NewSummary("previous"),
-			{Role: messages.RoleAssistant, Parts: []messages.Part{
-				{Type: messages.PartText, Text: "checking"},
-				{Type: messages.PartReasoning, Text: "private"},
-				{Type: messages.PartToolCall, ToolCall: &messages.ToolCall{ID: "a", Name: "read", Arguments: json.RawMessage(`{"n":2}`)}},
-				{Type: messages.PartToolCall, ToolCall: &messages.ToolCall{ID: "b", Name: "list"}}}},
-			messages.NewToolResults(
-				messages.ToolResult{ToolCallID: "a", Content: "first"},
-				messages.ToolResult{ToolCallID: "b", Content: "second"},
-			),
-		},
-		Tools: []providers.ToolSpec{
-			{
-				Name:        "read",
-				Description: "read file",
-				Parameters:  json.RawMessage(`{"type":"object","required":["n"],"properties":{"n":{"const":9007199254740993}}}`),
-			},
-			{Name: "list", Description: "list files"},
-			{Name: "status", Description: "show status", Parameters: json.RawMessage(" \t\r\n ")},
-		},
-	}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestLocalGateway(t *testing.T) {
-	t.Setenv("OPENAI_API_KEY", "test-environment-secret")
-	t.Setenv("OPENAI_CUSTOM_HEADERS", "X-API-Key: test-header-secret")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.Header.Get("Authorization"), "test-environment-secret") || r.Header.Get("X-API-Key") != "" {
-			t.Error("environment key reached gateway")
-		}
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)
 			return
 		}
-		if body["model"] != "local" || body["max_completion_tokens"] != float64(7) {
+		if r.URL.Path != "/v1/chat/completions" || body["model"] != openai.DefaultModel || body["max_tokens"] != float64(12) || body["stream"] != true {
+			t.Errorf("unexpected request to %s: %+v", r.URL.Path, body)
+		}
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"id":"reply","choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+`)
+	}))
+	defer server.Close()
+	client, err := openai.NewClient(openai.Config{BaseURL: server.URL + "/v1", APIKey: "test-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []providers.StreamEvent
+	request := providers.Request{Messages: []messages.Message{messages.NewUserText("hi")}, MaxTokens: 12}
+	reply, err := client.Stream(t.Context(), request, func(event providers.StreamEvent) error {
+		events = append(events, event)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []providers.StreamEvent{
+		{Type: providers.EventTextDelta, Text: "hello"},
+		{Type: providers.EventDone, FinishReason: "stop"},
+	}
+	if !reflect.DeepEqual(events, want) || reply.Role != messages.RoleAssistant || reply.TextContent() != "hello" || reply.ID == "" || reply.CreatedAt.IsZero() {
+		t.Fatalf("reply = %+v, events = %+v", reply, events)
+	}
+}
+
+func TestMaxCompletionTokens(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			return
+		}
+		if body["model"] != "custom" || body["max_completion_tokens"] != float64(7) || !reflect.DeepEqual(body["stream_options"], map[string]any{"include_usage": true}) {
 			t.Errorf("unexpected body: %v", body)
 		}
-		for _, key := range []string{"max_tokens", "stream_options", "temperature"} {
-			if _, ok := body[key]; ok {
-				t.Errorf("unexpected %s", key)
-			}
+		if _, ok := body["max_tokens"]; ok {
+			t.Error("unexpected max_tokens")
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(w, "data: [DONE]\n\n")
@@ -133,9 +75,8 @@ func TestLocalGateway(t *testing.T) {
 	defer server.Close()
 	client, err := openai.NewClient(openai.Config{
 		BaseURL:                server.URL,
-		DefaultModel:           " local ",
-		AllowEmptyAPIKey:       true,
-		DisableIncludeUsage:    true,
+		APIKey:                 "test-key",
+		DefaultModel:           " custom ",
 		UseMaxCompletionTokens: true,
 		MaxRetries:             new(0),
 	})
@@ -147,295 +88,60 @@ func TestLocalGateway(t *testing.T) {
 	}
 }
 
-func TestInvalidRequest(t *testing.T) {
-	if _, err := openai.NewClient(openai.Config{APIKey: " "}); err == nil {
-		t.Fatal("accepted blank key")
-	}
-	if _, err := openai.NewClient(openai.Config{APIKey: "test-key", MaxRetries: new(-1)}); err == nil {
-		t.Fatal("accepted negative retry count")
-	}
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("sent invalid request") }))
-	defer server.Close()
-	client := newTestClient(t, server.URL)
+func TestInvalidConfig(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		request providers.Request
-		detail  string
+		config openai.Config
+		want   string
 	}{
-		{"model", providers.Request{}, "model"},
-		{"schema", providers.Request{Model: "m", Tools: []providers.ToolSpec{{Name: "read", Parameters: json.RawMessage("{")}}}, "read"},
-		{"non-object schema", providers.Request{Model: "m", Tools: []providers.ToolSpec{{Name: "read", Parameters: json.RawMessage("null")}}}, "read"},
-		{"tool result", providers.Request{Model: "m", Messages: []messages.Message{messages.NewToolResults(messages.ToolResult{ToolCallID: " "})}}, "tool_call_id"},
-		{"role", providers.Request{Model: "m", Messages: []messages.Message{{Role: "other"}}}, "other"},
+		{openai.Config{APIKey: " "}, "openai: api key is required"},
+		{openai.Config{APIKey: "test-key", BaseURL: "http://localhost", MaxRetries: new(-1)}, "openai: max retries must be non-negative"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if _, err := client.Stream(t.Context(), tc.request, nil); err == nil || !strings.Contains(err.Error(), tc.detail) {
-				t.Errorf("want error mentioning %q, got %v", tc.detail, err)
-			}
-		})
+		if _, err := openai.NewClient(tc.config); err == nil || err.Error() != tc.want {
+			t.Errorf("want %q, got %v", tc.want, err)
+		}
 	}
 }
 
-func newTestClient(t *testing.T, baseURL string) *openai.Client {
-	t.Helper()
-	client, err := openai.NewClient(openai.Config{APIKey: "test-key", BaseURL: baseURL, MaxRetries: new(0)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return client
-}
+type roundTripFunc func(*http.Request) (*http.Response, error)
 
-func writeStream(w http.ResponseWriter, chunks ...string) {
-	w.Header().Set("Content-Type", "text/event-stream")
-	for _, chunk := range chunks {
-		fmt.Fprintf(w, "data: %s\n\n", chunk)
-		w.(http.Flusher).Flush()
-	}
-	fmt.Fprint(w, "data: [DONE]\n\n")
-}
+func (fn roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
 
-func choiceChunk(delta, finish string) string {
-	return fmt.Sprintf(`{"id":"reply","object":"chat.completion.chunk","choices":[{"index":0,"delta":%s,"finish_reason":%q}]}`, delta, finish)
-}
-
-func TestStreamedReply(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeStream(w, choiceChunk(`{"reasoning_content":"think","reasoning":"ignored"}`, ""),
-			choiceChunk(`{"reasoning":" more","content":"hel"}`, ""),
-			choiceChunk(`{"content":"lo"}`, "stop"))
-	}))
-	defer server.Close()
-	client := newTestClient(t, server.URL)
-	for _, silent := range []bool{false, true} {
-		t.Run(fmt.Sprintf("silent=%t", silent), func(t *testing.T) {
-			var events []providers.StreamEvent
-			var callback providers.StreamFunc
-			if !silent {
-				callback = func(event providers.StreamEvent) error {
-					events = append(events, event)
-					return nil
-				}
-			}
-			message, err := client.Stream(t.Context(), providers.Request{Model: "m"}, callback)
-			if err != nil {
-				t.Fatal(err)
-			}
-			id, err := uuid.Parse(strings.TrimPrefix(message.ID, "msg_"))
-			if !strings.HasPrefix(message.ID, "msg_") || err != nil || id.Version() != 7 || message.CreatedAt.IsZero() || message.CreatedAt.Location() != time.UTC || message.Role != messages.RoleAssistant {
-				t.Errorf("invalid reply metadata: %+v", message)
-			}
-			parts := []messages.Part{{Type: messages.PartReasoning, Text: "think more"}, {Type: messages.PartText, Text: "hello"}}
-			if !reflect.DeepEqual(message.Parts, parts) {
-				t.Errorf("parts = %+v, want %+v", message.Parts, parts)
-			}
-			if !silent {
-				want := []providers.StreamEvent{
-					{Type: providers.EventReasoningDelta, Text: "think"},
-					{Type: providers.EventReasoningDelta, Text: " more"},
-					{Type: providers.EventTextDelta, Text: "hel"},
-					{Type: providers.EventTextDelta, Text: "lo"},
-					{Type: providers.EventDone, FinishReason: "stop"},
-				}
-				if !reflect.DeepEqual(events, want) {
-					t.Errorf("events = %+v, want %+v", events, want)
-				}
-			}
-		})
+func TestDefaultEndpoint(t *testing.T) {
+	if openai.DefaultBaseURL != "https://api.openai.com/v1" || openai.DefaultModel != "gpt-6.2-sol" || openai.DefaultAPIKeyEnv != "OPENAI_API_KEY" {
+		t.Fatalf("unexpected OpenAI defaults: %q, %q, %q", openai.DefaultBaseURL, openai.DefaultModel, openai.DefaultAPIKeyEnv)
 	}
-}
-
-func TestInterleavedToolCalls(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeStream(w,
-			choiceChunk(`{"tool_calls":[{"index":0,"id":"a","type":"function","function":{"name":"read","arguments":"{\"path\":"}},{"index":1,"id":"b","type":"function","function":{"name":"grep","arguments":"{\"q\":"}}]}`, ""),
-			choiceChunk(`{"tool_calls":[{"index":1,"function":{"arguments":"\"needle\"}"}},{"index":0,"function":{"arguments":"\"file\"}"}}]}`, ""),
-			choiceChunk(`{"tool_calls":[{"index":2,"id":"c","type":"function","function":{"name":"list","arguments":""}}]}`, "tool_calls"))
-	}))
-	defer server.Close()
-	message, err := newTestClient(t, server.URL).Stream(t.Context(), providers.Request{Model: "m"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []messages.ToolCall{
-		{ID: "a", Name: "read", Arguments: json.RawMessage(`{"path":"file"}`)},
-		{ID: "b", Name: "grep", Arguments: json.RawMessage(`{"q":"needle"}`)},
-		{ID: "c", Name: "list", Arguments: json.RawMessage("{}")},
-	}
-	if got := message.ToolCalls(); !reflect.DeepEqual(got, want) {
-		t.Errorf("tool calls = %+v, want %+v", got, want)
-	}
-}
-
-func TestStreamUsage(t *testing.T) {
-	for _, withUsage := range []bool{true, false} {
-		t.Run(fmt.Sprintf("reported=%t", withUsage), func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				chunks := []string{choiceChunk(`{"content":"hi"}`, "stop")}
-				if withUsage {
-					chunks = append(chunks, `{"id":"reply","choices":[],"usage":{"prompt_tokens":8,"completion_tokens":2,"total_tokens":10}}`)
-				}
-				writeStream(w, chunks...)
-			}))
-			defer server.Close()
-			counts := messages.Usage{InputTokens: 8, OutputTokens: 2, TotalTokens: 10}
-			var events []providers.EventType
-			message, err := newTestClient(t, server.URL).Stream(t.Context(), providers.Request{Model: "m"}, func(event providers.StreamEvent) error {
-				events = append(events, event.Type)
-				if event.Type == providers.EventUsage {
-					if event.Usage == nil || *event.Usage != counts {
-						t.Fatalf("usage event = %+v", event.Usage)
-					}
-					event.Usage.TotalTokens = 999
-				}
-				if event.Type == providers.EventDone && event.FinishReason != "stop" {
-					t.Errorf("finish reason = %q", event.FinishReason)
-				}
-				return nil
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			want := []providers.EventType{providers.EventTextDelta, providers.EventDone}
-			if withUsage {
-				want = []providers.EventType{providers.EventTextDelta, providers.EventUsage, providers.EventDone}
-				if message.Usage == nil || *message.Usage != counts {
-					t.Errorf("message usage = %+v", message.Usage)
-				}
-			} else if message.Usage != nil {
-				t.Errorf("unexpected usage %+v", message.Usage)
-			}
-			if !reflect.DeepEqual(events, want) {
-				t.Errorf("events = %v, want %v", events, want)
-			}
-		})
-	}
-}
-
-func TestGatewayErrorsRedactKey(t *testing.T) {
-	for _, status := range []int{http.StatusUnauthorized, http.StatusTooManyRequests} {
-		t.Run(strconv.Itoa(status), func(t *testing.T) {
-			var calls atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls.Add(1)
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(status)
-				fmt.Fprint(w, `{"error":{"message":"denied test-key","type":"gateway"}}`)
-			}))
-			defer server.Close()
-			_, err := newTestClient(t, server.URL).Stream(t.Context(), providers.Request{Model: "m"}, nil)
-			if err == nil {
-				t.Fatal("expected gateway error")
-			}
-			if strings.Contains(err.Error(), "test-key") {
-				t.Fatal("error leaked API key")
-			}
-			if !strings.Contains(err.Error(), strconv.Itoa(status)) || !strings.Contains(err.Error(), http.StatusText(status)) {
-				t.Error("missing status or gateway diagnostic")
-			}
-			if calls.Load() != 1 {
-				t.Errorf("received %d requests, want one", calls.Load())
-			}
-		})
-	}
-}
-
-func TestTransportErrorRedactsKey(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/redirect", http.StatusTemporaryRedirect)
-	}))
-	defer server.Close()
-	transport := server.Client()
-	transport.CheckRedirect = func(r *http.Request, via []*http.Request) error { return errors.New("refused redirect for test-key") }
-	client, err := openai.NewClient(openai.Config{APIKey: "test-key", BaseURL: server.URL, HTTPClient: transport, MaxRetries: new(0)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = client.Stream(t.Context(), providers.Request{Model: "m"}, nil)
-	if err == nil || strings.Contains(err.Error(), "test-key") || !strings.Contains(err.Error(), "refused redirect") {
-		t.Fatal("missing or unsafe redirect error")
-	}
-}
-
-func TestStopWhileServerIsBlocked(t *testing.T) {
-	for _, abort := range []bool{false, true} {
-		t.Run(fmt.Sprintf("callbackAbort=%t", abort), func(t *testing.T) {
-			disconnected := make(chan struct{})
-			release := make(chan struct{})
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "text/event-stream")
-				fmt.Fprintf(w, "data: %s\n\n", choiceChunk(`{"content":"first"}`, ""))
-				w.(http.Flusher).Flush()
-				select {
-				case <-r.Context().Done():
-					close(disconnected)
-				case <-release:
-				}
-			}))
-			defer server.Close()
-			defer close(release)
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			seen := make(chan providers.StreamEvent, 2)
-			result := make(chan error, 1)
-			stop := errors.New("reader stopped")
-			client := newTestClient(t, server.URL)
-			go func() {
-				_, err := client.Stream(ctx, providers.Request{Model: "m"}, func(event providers.StreamEvent) error {
-					seen <- event
-					if abort {
-						return stop
-					}
-					return nil
-				})
-				result <- err
-			}()
-			select {
-			case event := <-seen:
-				if event.Type != providers.EventTextDelta || event.Text != "first" {
-					t.Fatalf("unexpected callback: %+v", event)
-				}
-			case <-time.After(3 * time.Second):
-				t.Fatal("no callback while stream was open")
-			}
-			want := stop
-			if !abort {
-				cancel()
-				want = context.Canceled
-			}
-			select {
-			case err := <-result:
-				if !errors.Is(err, want) {
-					t.Fatalf("got %v, want %v", err, want)
-				}
-			case <-time.After(3 * time.Second):
-				t.Fatal("stream did not return")
-			}
-			select {
-			case <-disconnected:
-			case <-time.After(3 * time.Second):
-				t.Fatal("server did not see disconnect")
-			}
-			if len(seen) != 0 {
-				t.Fatal("received further callbacks")
-			}
-		})
-	}
-}
-
-func TestCancellationBetweenBufferedEvents(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeStream(w, choiceChunk(`{"reasoning_content":"first","content":"second"}`, "stop"))
-	}))
-	defer server.Close()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	var events []providers.EventType
-	_, err := newTestClient(t, server.URL).Stream(ctx, providers.Request{Model: "m"}, func(event providers.StreamEvent) error {
-		events = append(events, event.Type)
-		cancel()
-		return nil
+	t.Setenv("OPENAI_BASE_URL", "https://host.invalid/v1")
+	t.Setenv("OPENAI_API_KEY", "host-secret")
+	t.Setenv("OPENAI_CUSTOM_HEADERS", "X-Host-Key: host-secret")
+	var requested bool
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		requested = true
+		if r.URL.String() != "https://api.openai.com/v1/chat/completions" {
+			t.Errorf("unexpected URL %s", r.URL)
+		}
+		if r.Header.Get("Authorization") != "Bearer test-key" || r.Header.Get("X-Host-Key") != "" {
+			t.Error("request credentials differ from configuration")
+		}
+		var body struct{ Model string }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Model != openai.DefaultModel {
+			t.Errorf("request model = %q, decode error = %v", body.Model, err)
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader("data: [DONE]\n\n")),
+		}, nil
 	})
-	if !errors.Is(err, context.Canceled) || !reflect.DeepEqual(events, []providers.EventType{providers.EventReasoningDelta}) {
-		t.Errorf("after cancellation, events = %v, err = %v", events, err)
+	client, err := openai.NewClient(openai.Config{
+		APIKey: "test-key", BaseURL: " ", DefaultModel: " ", HTTPClient: &http.Client{Transport: transport},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Stream(t.Context(), providers.Request{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !requested {
+		t.Fatal("expected a request to the default endpoint")
 	}
 }

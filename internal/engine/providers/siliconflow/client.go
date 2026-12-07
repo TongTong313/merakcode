@@ -75,7 +75,7 @@ func NewClient(config Config) (*Client, error) {
 
 // Stream implements providers.Provider using the streaming Chat Completions API.
 func (c *Client) Stream(ctx context.Context, request providers.Request, onEvent providers.StreamFunc) (messages.Message, error) {
-	params, err := buildParams(request, c.defaultModel)
+	params, err := toSiliconFlowRequest(request, c.defaultModel)
 	if err != nil {
 		return messages.Message{}, err
 	}
@@ -104,6 +104,7 @@ func (c *Client) Stream(ctx context.Context, request providers.Request, onEvent 
 		if !accumulator.AddChunk(chunk) {
 			return messages.Message{}, fmt.Errorf("siliconflow: failed to accumulate stream chunk")
 		}
+		// Only choice zero contributes deltas to the returned reply.
 		for _, choice := range chunk.Choices {
 			if choice.Index != 0 {
 				continue
@@ -124,7 +125,8 @@ func (c *Client) Stream(ctx context.Context, request providers.Request, onEvent 
 	if err := stream.Err(); err != nil {
 		return messages.Message{}, fmt.Errorf("siliconflow: stream failed: %w", sanitizeError(err, c.apiKey))
 	}
-	message := buildAssistantMessage(&accumulator, reasoning.String())
+	message := fromSiliconFlowResponse(&accumulator, reasoning.String())
+	// Emit a separate usage copy before the final done event.
 	if message.Usage != nil {
 		usageCopy := *message.Usage
 		if err := emit(providers.StreamEvent{Type: providers.EventUsage, Usage: &usageCopy}); err != nil {

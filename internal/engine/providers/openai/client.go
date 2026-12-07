@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -13,17 +14,22 @@ import (
 	"github.com/TongTong313/merakcode/internal/engine/providers"
 )
 
-// Config configures an OpenAI or OpenAI-compatible streaming client.
+// Defaults for the official OpenAI endpoint.
+const (
+	DefaultBaseURL   = "https://api.openai.com/v1"
+	DefaultModel     = "gpt-6.2-sol"
+	DefaultAPIKeyEnv = "OPENAI_API_KEY"
+)
+
+// Config configures a streaming client for the official OpenAI API.
 type Config struct {
-	APIKey                 string
-	BaseURL                string // Optional: e.g. Bailian, SiliconFlow, DeepSeek, Ollama, or custom relay
-	DefaultModel           string
-	ExtraHeaders           map[string]string // Optional: extra HTTP headers for compatible gateways
-	AllowEmptyAPIKey       bool              // Optional: true for local endpoints like Ollama/vLLM without auth
-	DisableIncludeUsage    bool              // Optional: true for legacy relays that reject stream_options
-	UseMaxCompletionTokens bool              // Optional: true sends max_completion_tokens instead of max_tokens
-	HTTPClient             *http.Client      // Optional: nil uses SDK default
-	MaxRetries             *int              // Optional: nil keeps SDK default; pointer to 0 disables retries
+	APIKey                 string // Required.
+	BaseURL                string // Empty uses DefaultBaseURL.
+	DefaultModel           string // Empty uses DefaultModel.
+	ExtraHeaders           map[string]string
+	UseMaxCompletionTokens bool // Selects max_completion_tokens instead of max_tokens.
+	HTTPClient             *http.Client
+	MaxRetries             *int // Nil keeps the SDK default. Zero disables retries.
 }
 
 // Client implements providers.Provider over the OpenAI Chat Completions protocol.
@@ -31,21 +37,21 @@ type Client struct {
 	completions            sdk.ChatCompletionService
 	apiKey                 string
 	defaultModel           string
-	disableIncludeUsage    bool
 	useMaxCompletionTokens bool
 }
 
-// NewClient validates config and returns a configured Client (APIKey is required unless AllowEmptyAPIKey is true).
+// NewClient constructs a streaming client from explicit connection settings.
 func NewClient(config Config) (*Client, error) {
 	apiKey := strings.TrimSpace(config.APIKey)
-	if apiKey == "" && !config.AllowEmptyAPIKey {
+	if apiKey == "" {
 		return nil, fmt.Errorf("openai: api key is required")
 	}
-	// Use explicit gateway settings. The top-level SDK client also imports credentials
-	// from OPENAI_CUSTOM_HEADERS, which could belong to a different provider.
-	options := []option.RequestOption{option.WithEnvironmentProduction(), option.WithAPIKey(apiKey)}
-	if baseURL := strings.TrimSpace(config.BaseURL); baseURL != "" {
-		options = append(options, option.WithBaseURL(strings.TrimRight(baseURL, "/")+"/"))
+	// Configure the service directly to avoid inheriting the host's OpenAI credentials.
+	baseURL := cmp.Or(strings.TrimSpace(config.BaseURL), DefaultBaseURL)
+	options := []option.RequestOption{
+		option.WithEnvironmentProduction(),
+		option.WithAPIKey(apiKey),
+		option.WithBaseURL(strings.TrimRight(baseURL, "/") + "/"),
 	}
 	for headerKey, headerValue := range config.ExtraHeaders {
 		if strings.TrimSpace(headerKey) != "" {
@@ -64,23 +70,20 @@ func NewClient(config Config) (*Client, error) {
 	return &Client{
 		completions:            sdk.NewChatCompletionService(options...),
 		apiKey:                 apiKey,
-		defaultModel:           config.DefaultModel,
-		disableIncludeUsage:    config.DisableIncludeUsage,
+		defaultModel:           cmp.Or(strings.TrimSpace(config.DefaultModel), DefaultModel),
 		useMaxCompletionTokens: config.UseMaxCompletionTokens,
 	}, nil
 }
 
 // Stream implements providers.Provider over OpenAI Chat Completions SSE streaming.
 func (c *Client) Stream(ctx context.Context, request providers.Request, onEvent providers.StreamFunc) (messages.Message, error) {
-	params, err := buildParams(request, c.defaultModel, c.useMaxCompletionTokens)
+	params, err := toOpenAIRequest(request, c.defaultModel, c.useMaxCompletionTokens)
 	if err != nil {
 		return messages.Message{}, err
 	}
 	// Request token usage in the final SSE chunk for context budget tracking.
-	if !c.disableIncludeUsage {
-		params.StreamOptions = sdk.ChatCompletionStreamOptionsParam{
-			IncludeUsage: sdk.Bool(true),
-		}
+	params.StreamOptions = sdk.ChatCompletionStreamOptionsParam{
+		IncludeUsage: sdk.Bool(true),
 	}
 
 	stream := c.completions.NewStreaming(ctx, params)
@@ -103,6 +106,7 @@ func (c *Client) Stream(ctx context.Context, request providers.Request, onEvent 
 		if !accumulator.AddChunk(chunk) {
 			return messages.Message{}, fmt.Errorf("openai: failed to accumulate stream chunk")
 		}
+		// Only choice zero contributes deltas to the returned reply.
 		for _, choice := range chunk.Choices {
 			if choice.Index != 0 {
 				continue
@@ -123,7 +127,8 @@ func (c *Client) Stream(ctx context.Context, request providers.Request, onEvent 
 	if err := stream.Err(); err != nil {
 		return messages.Message{}, fmt.Errorf("openai: stream failed: %w", sanitizeError(err, c.apiKey))
 	}
-	message := buildAssistantMessage(&accumulator, reasoning.String())
+	message := fromOpenAIResponse(&accumulator, reasoning.String())
+	// Emit a separate usage copy before the final done event.
 	if message.Usage != nil {
 		usageCopy := *message.Usage
 		if err := emit(providers.StreamEvent{Type: providers.EventUsage, Usage: &usageCopy}); err != nil {
