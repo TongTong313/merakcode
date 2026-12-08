@@ -70,22 +70,23 @@ type ResolvedConfig struct {
 // BuildFunc constructs a Provider client from a ResolvedConfig.
 type BuildFunc func(config ResolvedConfig) (Provider, error)
 
-// Registry manages provider builders and built-in or user-added provider presets.
-type Registry struct {
+// Pool stores provider protocol builders and built-in or user-added provider presets.
+type Pool struct {
 	mu       sync.RWMutex
 	builders map[Protocol]BuildFunc
 	presets  map[string]Preset
 }
 
-func NewRegistry() *Registry {
-	return &Registry{
+// NewPool creates an empty, concurrency-safe provider pool.
+func NewPool() *Pool {
+	return &Pool{
 		builders: make(map[Protocol]BuildFunc),
 		presets:  make(map[string]Preset),
 	}
 }
 
 // RegisterProtocol associates protocol with a provider client builder, rejecting blank names, nil builders, or duplicates.
-func (r *Registry) RegisterProtocol(protocol Protocol, build BuildFunc) error {
+func (p *Pool) RegisterProtocol(protocol Protocol, build BuildFunc) error {
 	name := Protocol(strings.TrimSpace(string(protocol)))
 	if name == "" {
 		return errors.New("providers: protocol must not be empty")
@@ -93,17 +94,17 @@ func (r *Registry) RegisterProtocol(protocol Protocol, build BuildFunc) error {
 	if build == nil {
 		return fmt.Errorf("providers: build function for %q must not be nil", name)
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, exists := r.builders[name]; exists {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, exists := p.builders[name]; exists {
 		return fmt.Errorf("providers: duplicate protocol %q", name)
 	}
-	r.builders[name] = build
+	p.builders[name] = build
 	return nil
 }
 
 // RegisterPreset validates the preset and stores its own copy with canonical HTTP header names.
-func (r *Registry) RegisterPreset(preset Preset) error {
+func (p *Pool) RegisterPreset(preset Preset) error {
 	preset.ID = strings.TrimSpace(preset.ID)
 	preset.Name = strings.TrimSpace(preset.Name)
 	preset.Protocol = Protocol(strings.TrimSpace(string(preset.Protocol)))
@@ -114,12 +115,12 @@ func (r *Registry) RegisterPreset(preset Preset) error {
 		return errors.New("providers: preset id must not be empty")
 	}
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, ok := r.builders[preset.Protocol]; !ok {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.builders[preset.Protocol]; !ok {
 		return fmt.Errorf("%w: %q", ErrProtocolNotFound, preset.Protocol)
 	}
-	if _, exists := r.presets[preset.ID]; exists {
+	if _, exists := p.presets[preset.ID]; exists {
 		return fmt.Errorf("providers: duplicate provider %q", preset.ID)
 	}
 	headers, err := normalizeHeaders(preset.ExtraHeaders)
@@ -127,16 +128,16 @@ func (r *Registry) RegisterPreset(preset Preset) error {
 		return fmt.Errorf("providers: preset %q: %w", preset.ID, err)
 	}
 	preset.ExtraHeaders = headers
-	r.presets[preset.ID] = preset
+	p.presets[preset.ID] = preset
 	return nil
 }
 
 // Get returns a cloned Preset for providerID, or ErrProviderNotFound if missing.
-func (r *Registry) Get(providerID string) (Preset, error) {
+func (p *Pool) Get(providerID string) (Preset, error) {
 	id := strings.TrimSpace(providerID)
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	preset, ok := r.presets[id]
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	preset, ok := p.presets[id]
 	if !ok {
 		return Preset{}, fmt.Errorf("%w: %q", ErrProviderNotFound, id)
 	}
@@ -144,13 +145,13 @@ func (r *Registry) Get(providerID string) (Preset, error) {
 }
 
 // List returns cloned presets sorted by ID.
-func (r *Registry) List() []Preset {
-	r.mu.RLock()
-	list := make([]Preset, 0, len(r.presets))
-	for _, preset := range r.presets {
+func (p *Pool) List() []Preset {
+	p.mu.RLock()
+	list := make([]Preset, 0, len(p.presets))
+	for _, preset := range p.presets {
 		list = append(list, clonePreset(preset))
 	}
-	r.mu.RUnlock()
+	p.mu.RUnlock()
 	slices.SortFunc(list, func(left, right Preset) int {
 		return cmp.Compare(left.ID, right.ID)
 	})
@@ -158,13 +159,13 @@ func (r *Registry) List() []Preset {
 }
 
 // Build merges Preset defaults with config overrides and invokes the matching BuildFunc.
-func (r *Registry) Build(providerID string, config ClientConfig) (Provider, error) {
+func (p *Pool) Build(providerID string, config ClientConfig) (Provider, error) {
 	id := strings.TrimSpace(providerID)
 	// Registered presets are immutable. Release the lock before invoking the builder.
-	r.mu.RLock()
-	preset, ok := r.presets[id]
-	build := r.builders[preset.Protocol]
-	r.mu.RUnlock()
+	p.mu.RLock()
+	preset, ok := p.presets[id]
+	build := p.builders[preset.Protocol]
+	p.mu.RUnlock()
 
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrProviderNotFound, id)

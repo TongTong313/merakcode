@@ -16,7 +16,7 @@ import (
 )
 
 func TestBuiltInPresets(t *testing.T) {
-	registry, err := catalog.NewRegistry()
+	pool, err := catalog.NewPool()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestBuiltInPresets(t *testing.T) {
 			APIKeyEnv: "SILICONFLOW_API_KEY",
 		},
 	}
-	if got := registry.List(); !reflect.DeepEqual(got, want) {
+	if got := pool.List(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("List() = %+v, want %+v", got, want)
 	}
 }
@@ -61,13 +61,13 @@ func TestCatalogStreams(t *testing.T) {
 		t.Run(scenario.id, func(t *testing.T) {
 			server := newStreamServer(t, scenario.model, scenario.limitField, scenario.route, scenario.includeUsage)
 			defer server.Close()
-			registry, err := catalog.NewRegistry()
+			pool, err := catalog.NewPool()
 			if err != nil {
 				t.Fatal(err)
 			}
 			config := providers.ClientConfig{APIKey: "test-key", BaseURL: server.URL + "/v1"}
 			if scenario.id == "gateway" {
-				if err := registry.RegisterPreset(providers.Preset{
+				if err := pool.RegisterPreset(providers.Preset{
 					ID: "gateway", Protocol: providers.ProtocolOpenAICompatible, BaseURL: server.URL + "/v1",
 					DefaultModel: "gateway-model", ExtraHeaders: map[string]string{"X-Route": "custom"},
 					AllowEmptyAPIKey: true, DisableIncludeUsage: true,
@@ -76,7 +76,7 @@ func TestCatalogStreams(t *testing.T) {
 				}
 				config = providers.ClientConfig{ExtraHeaders: map[string]string{"x-route": "runtime"}}
 			}
-			client, err := registry.Build(scenario.id, config)
+			client, err := pool.Build(scenario.id, config)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -142,13 +142,13 @@ data: [DONE]
 }
 
 func TestCloudBuildRequiresKey(t *testing.T) {
-	registry, err := catalog.NewRegistry()
+	pool, err := catalog.NewPool()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"openai", "bailian", "deepseek", "siliconflow"} {
 		t.Run(id, func(t *testing.T) {
-			client, err := registry.Build(id, providers.ClientConfig{})
+			client, err := pool.Build(id, providers.ClientConfig{})
 			if client != nil || err == nil || err.Error() != id+": api key is required" {
 				t.Errorf("Build without key = %v, %v", client, err)
 			}
@@ -159,11 +159,11 @@ func TestCloudBuildRequiresKey(t *testing.T) {
 func TestOpenAICloudPreset(t *testing.T) {
 	server := newStreamServer(t, "cloud-model", "max_tokens", "", true)
 	defer server.Close()
-	registry, err := catalog.NewRegistry()
+	pool, err := catalog.NewPool()
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = registry.RegisterPreset(providers.Preset{
+	err = pool.RegisterPreset(providers.Preset{
 		ID: "cloud", Protocol: providers.ProtocolOpenAI, BaseURL: server.URL + "/v1",
 		DefaultModel: "cloud-model", AllowEmptyAPIKey: true, DisableIncludeUsage: true,
 	})
@@ -171,13 +171,13 @@ func TestOpenAICloudPreset(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("requires key despite preset", func(t *testing.T) {
-		client, err := registry.Build("cloud", providers.ClientConfig{})
+		client, err := pool.Build("cloud", providers.ClientConfig{})
 		if client != nil || err == nil || err.Error() != "openai: api key is required" {
 			t.Fatalf("Build without key = %v, %v", client, err)
 		}
 	})
 	t.Run("requests usage despite preset", func(t *testing.T) {
-		client, err := registry.Build("cloud", providers.ClientConfig{APIKey: "test-key"})
+		client, err := pool.Build("cloud", providers.ClientConfig{APIKey: "test-key"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -189,30 +189,30 @@ func TestOpenAICloudPreset(t *testing.T) {
 }
 
 func TestCustomLocalProvider(t *testing.T) {
-	registry, err := catalog.NewRegistry()
+	pool, err := catalog.NewPool()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := registry.Get("openai-compatible"); !errors.Is(err, providers.ErrProviderNotFound) {
+	if _, err := pool.Get("openai-compatible"); !errors.Is(err, providers.ErrProviderNotFound) {
 		t.Errorf("unexpected built-in compatible preset: %v", err)
 	}
-	err = registry.RegisterPreset(providers.Preset{
+	err = pool.RegisterPreset(providers.Preset{
 		ID: "local", Protocol: providers.ProtocolOpenAICompatible,
 		DefaultModel: "local-model", AllowEmptyAPIKey: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	preset, err := registry.Get("local")
+	preset, err := pool.Get("local")
 	if err != nil || preset.BuiltIn {
 		t.Fatalf("expected a user preset, got %+v, %v", preset, err)
 	}
-	if client, err := registry.Build("local", providers.ClientConfig{}); client != nil || err == nil || err.Error() != `providers: base url is required for "local"` {
+	if client, err := pool.Build("local", providers.ClientConfig{}); client != nil || err == nil || err.Error() != `providers: base url is required for "local"` {
 		t.Fatalf("missing URL: client %v, error %v", client, err)
 	}
 	server := newStreamServer(t, "local-model", "max_tokens", "", true)
 	defer server.Close()
-	client, err := registry.Build("local", providers.ClientConfig{BaseURL: server.URL + "/v1"})
+	client, err := pool.Build("local", providers.ClientConfig{BaseURL: server.URL + "/v1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,11 +234,11 @@ func TestCustomRelay(t *testing.T) {
 		}
 		return server.Client().Transport.RoundTrip(r)
 	})
-	registry, err := catalog.NewRegistry()
+	pool, err := catalog.NewPool()
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = registry.RegisterPreset(providers.Preset{
+	err = pool.RegisterPreset(providers.Preset{
 		ID: "relay", Protocol: providers.ProtocolOpenAICompatible,
 		BaseURL: server.URL + "/v1", DefaultModel: "relay-model",
 		ExtraHeaders:        map[string]string{"X-Route": "relay"},
@@ -248,10 +248,10 @@ func TestCustomRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := providers.ClientConfig{APIKey: "relay-key", HTTPClient: &http.Client{Transport: transport}, MaxRetries: new(0)}
-	if client, err := registry.Build("relay", providers.ClientConfig{APIKey: "relay-key", MaxRetries: new(-1)}); client != nil || err == nil || !strings.Contains(err.Error(), "max retries") {
+	if client, err := pool.Build("relay", providers.ClientConfig{APIKey: "relay-key", MaxRetries: new(-1)}); client != nil || err == nil || !strings.Contains(err.Error(), "max retries") {
 		t.Fatal("expected a retry configuration error and a nil client")
 	}
-	client, err := registry.Build("relay", cfg)
+	client, err := pool.Build("relay", cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

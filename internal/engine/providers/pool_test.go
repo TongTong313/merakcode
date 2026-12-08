@@ -24,19 +24,19 @@ func buildEcho(providers.ResolvedConfig) (providers.Provider, error) {
 }
 
 func TestRegisteredProvider(t *testing.T) {
-	registry := providers.NewRegistry()
-	if err := registry.RegisterProtocol("echo", buildEcho); err != nil {
+	pool := providers.NewPool()
+	if err := pool.RegisterProtocol("echo", buildEcho); err != nil {
 		t.Fatal(err)
 	}
 	preset := providers.Preset{ID: "local", Protocol: "echo", BaseURL: "http://localhost"}
-	if err := registry.RegisterPreset(preset); err != nil {
+	if err := pool.RegisterPreset(preset); err != nil {
 		t.Fatal(err)
 	}
-	got, err := registry.Get("local")
+	got, err := pool.Get("local")
 	if err != nil || !reflect.DeepEqual(got, preset) {
 		t.Fatalf("Get(local) = %+v, %v", got, err)
 	}
-	client, err := registry.Build("local", providers.ClientConfig{})
+	client, err := pool.Build("local", providers.ClientConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,13 +46,13 @@ func TestRegisteredProvider(t *testing.T) {
 	}
 }
 
-func TestRegistryValidation(t *testing.T) {
-	registry := providers.NewRegistry()
-	if err := registry.RegisterProtocol(" echo ", buildEcho); err != nil {
+func TestPoolValidation(t *testing.T) {
+	pool := providers.NewPool()
+	if err := pool.RegisterProtocol(" echo ", buildEcho); err != nil {
 		t.Fatal(err)
 	}
 	want := providers.Preset{ID: "local", Name: "Local", Protocol: "echo", BaseURL: "http://localhost", DefaultModel: "model", APIKeyEnv: "LOCAL_KEY"}
-	if err := registry.RegisterPreset(providers.Preset{
+	if err := pool.RegisterPreset(providers.Preset{
 		ID: " local ", Name: " Local ", Protocol: " echo ", BaseURL: " http://localhost ",
 		DefaultModel: " model ", APIKeyEnv: " LOCAL_KEY ",
 	}); err != nil {
@@ -63,14 +63,14 @@ func TestRegistryValidation(t *testing.T) {
 		run    func() error
 		target error
 	}{
-		{"blank protocol", func() error { return registry.RegisterProtocol("  ", buildEcho) }, nil},
-		{"nil builder", func() error { return registry.RegisterProtocol("other", nil) }, nil},
-		{"duplicate protocol", func() error { return registry.RegisterProtocol("echo", buildEcho) }, nil},
-		{"blank ID", func() error { return registry.RegisterPreset(providers.Preset{ID: "  ", Protocol: "echo"}) }, nil},
-		{"duplicate ID", func() error { return registry.RegisterPreset(want) }, nil},
-		{"unknown protocol", func() error { return registry.RegisterPreset(providers.Preset{ID: "other", Protocol: "missing"}) }, providers.ErrProtocolNotFound},
-		{"get unknown ID", func() error { _, err := registry.Get("other"); return err }, providers.ErrProviderNotFound},
-		{"build unknown ID", func() error { _, err := registry.Build("other", providers.ClientConfig{}); return err }, providers.ErrProviderNotFound},
+		{"blank protocol", func() error { return pool.RegisterProtocol("  ", buildEcho) }, nil},
+		{"nil builder", func() error { return pool.RegisterProtocol("other", nil) }, nil},
+		{"duplicate protocol", func() error { return pool.RegisterProtocol("echo", buildEcho) }, nil},
+		{"blank ID", func() error { return pool.RegisterPreset(providers.Preset{ID: "  ", Protocol: "echo"}) }, nil},
+		{"duplicate ID", func() error { return pool.RegisterPreset(want) }, nil},
+		{"unknown protocol", func() error { return pool.RegisterPreset(providers.Preset{ID: "other", Protocol: "missing"}) }, providers.ErrProtocolNotFound},
+		{"get unknown ID", func() error { _, err := pool.Get("other"); return err }, providers.ErrProviderNotFound},
+		{"build unknown ID", func() error { _, err := pool.Build("other", providers.ClientConfig{}); return err }, providers.ErrProviderNotFound},
 	} {
 		t.Run(check.name, func(t *testing.T) {
 			err := check.run()
@@ -79,28 +79,28 @@ func TestRegistryValidation(t *testing.T) {
 			}
 		})
 	}
-	got, err := registry.Get(" local ")
+	got, err := pool.Get(" local ")
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("Get returned %+v, %v; want %+v", got, err, want)
 	}
-	if _, err := registry.Build(" local ", providers.ClientConfig{}); err != nil {
+	if _, err := pool.Build(" local ", providers.ClientConfig{}); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestListAndGetReturnIndependentPresets(t *testing.T) {
-	registry := providers.NewRegistry()
-	if err := registry.RegisterProtocol("echo", buildEcho); err != nil {
+	pool := providers.NewPool()
+	if err := pool.RegisterProtocol("echo", buildEcho); err != nil {
 		t.Fatal(err)
 	}
 	headers := map[string]string{"X-Route": "original"}
 	for _, id := range []string{"z", "a", "m"} {
-		if err := registry.RegisterPreset(providers.Preset{ID: id, Protocol: "echo", ExtraHeaders: headers}); err != nil {
+		if err := pool.RegisterPreset(providers.Preset{ID: id, Protocol: "echo", ExtraHeaders: headers}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	headers["X-Route"] = "changed after registration"
-	list := registry.List()
+	list := pool.List()
 	var ids []string
 	for _, preset := range list {
 		ids = append(ids, preset.ID)
@@ -113,13 +113,13 @@ func TestListAndGetReturnIndependentPresets(t *testing.T) {
 		t.Fatalf("List IDs = %v", ids)
 	}
 	for _, id := range ids {
-		preset, err := registry.Get(id)
+		preset, err := pool.Get(id)
 		if err != nil || preset.ExtraHeaders["X-Route"] != "original" {
 			t.Fatalf("Get(%q) = %+v, %v", id, preset, err)
 		}
 		preset.ExtraHeaders["X-Route"] = "changed via Get"
 	}
-	for _, preset := range registry.List() {
+	for _, preset := range pool.List() {
 		if got := preset.ExtraHeaders["X-Route"]; got != "original" {
 			t.Fatalf("%s header = %q after Get", preset.ID, got)
 		}
@@ -127,23 +127,23 @@ func TestListAndGetReturnIndependentPresets(t *testing.T) {
 }
 
 func TestRegisterPresetValidatesHeaderNames(t *testing.T) {
-	registry := providers.NewRegistry()
-	if err := registry.RegisterProtocol("echo", buildEcho); err != nil {
+	pool := providers.NewPool()
+	if err := pool.RegisterProtocol("echo", buildEcho); err != nil {
 		t.Fatal(err)
 	}
 	preset := providers.Preset{ID: "local", Protocol: "echo", ExtraHeaders: map[string]string{
 		"X-Route": "first-value", "x-route": "second-value",
 	}}
-	err := registry.RegisterPreset(preset)
+	err := pool.RegisterPreset(preset)
 	checkHeaderConflict(t, err, "preset")
-	if _, err := registry.Get("local"); !errors.Is(err, providers.ErrProviderNotFound) {
+	if _, err := pool.Get("local"); !errors.Is(err, providers.ErrProviderNotFound) {
 		t.Fatal("a conflicting preset was registered")
 	}
 	preset.ExtraHeaders["X-Route"] = "second-value"
-	if err := registry.RegisterPreset(preset); err != nil {
+	if err := pool.RegisterPreset(preset); err != nil {
 		t.Fatal(err)
 	}
-	got, err := registry.Get("local")
+	got, err := pool.Get("local")
 	if err != nil || !reflect.DeepEqual(got.ExtraHeaders, map[string]string{"X-Route": "second-value"}) {
 		t.Fatal("identical preset headers should resolve to one entry")
 	}
@@ -164,13 +164,13 @@ func checkHeaderConflict(t *testing.T, err error, layer string) {
 }
 
 func TestBuildResolvesConfig(t *testing.T) {
-	registry := providers.NewRegistry()
+	pool := providers.NewPool()
 	var resolved providers.ResolvedConfig
 	build := func(config providers.ResolvedConfig) (providers.Provider, error) {
 		resolved = config
 		return echoProvider{}, nil
 	}
-	if err := registry.RegisterProtocol("echo", build); err != nil {
+	if err := pool.RegisterProtocol("echo", build); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("LOCAL_KEY", "from-env")
@@ -179,7 +179,7 @@ func TestBuildResolvesConfig(t *testing.T) {
 		ExtraHeaders:     map[string]string{"X-Preset": "keep", "X-Shared": "preset"},
 		AllowEmptyAPIKey: true, DisableIncludeUsage: true, UseMaxCompletionTokens: true,
 	}
-	if err := registry.RegisterPreset(preset); err != nil {
+	if err := pool.RegisterPreset(preset); err != nil {
 		t.Fatal(err)
 	}
 	retries := 0
@@ -188,7 +188,7 @@ func TestBuildResolvesConfig(t *testing.T) {
 		ExtraHeaders: map[string]string{"x-shared": "runtime", "X-Extra": "new", "X-EXTRA": "new"},
 		HTTPClient:   &http.Client{}, MaxRetries: &retries,
 	}
-	if _, err := registry.Build("local", config); err != nil {
+	if _, err := pool.Build("local", config); err != nil {
 		t.Fatal(err)
 	}
 	want := providers.ResolvedConfig{
@@ -204,7 +204,7 @@ func TestBuildResolvesConfig(t *testing.T) {
 	if config.ExtraHeaders["x-shared"] != "runtime" {
 		t.Fatal("builder modified caller's headers")
 	}
-	if _, err := registry.Build("local", providers.ClientConfig{BaseURL: " ", DefaultModel: " "}); err != nil {
+	if _, err := pool.Build("local", providers.ClientConfig{BaseURL: " ", DefaultModel: " "}); err != nil {
 		t.Fatal(err)
 	}
 	if resolved.BaseURL != "http://localhost" || resolved.DefaultModel != "original" || resolved.APIKey != "" ||
@@ -214,17 +214,17 @@ func TestBuildResolvesConfig(t *testing.T) {
 }
 
 func TestBuildRejectsConflictingRuntimeHeaders(t *testing.T) {
-	registry := providers.NewRegistry()
-	if err := registry.RegisterProtocol("echo", func(providers.ResolvedConfig) (providers.Provider, error) {
+	pool := providers.NewPool()
+	if err := pool.RegisterProtocol("echo", func(providers.ResolvedConfig) (providers.Provider, error) {
 		t.Error("builder called with conflicting runtime headers")
 		return echoProvider{}, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := registry.RegisterPreset(providers.Preset{ID: "local", Protocol: "echo", BaseURL: "http://localhost"}); err != nil {
+	if err := pool.RegisterPreset(providers.Preset{ID: "local", Protocol: "echo", BaseURL: "http://localhost"}); err != nil {
 		t.Fatal(err)
 	}
-	client, err := registry.Build("local", providers.ClientConfig{
+	client, err := pool.Build("local", providers.ClientConfig{
 		ExtraHeaders: map[string]string{"X-Route": "first-value", "x-route": "second-value"},
 	})
 	checkHeaderConflict(t, err, "runtime")
@@ -234,9 +234,9 @@ func TestBuildRejectsConflictingRuntimeHeaders(t *testing.T) {
 }
 
 func TestBuildRequiresBaseURLBeforeCallingBuilder(t *testing.T) {
-	registry := providers.NewRegistry()
+	pool := providers.NewPool()
 	calls := 0
-	if err := registry.RegisterProtocol("echo", func(config providers.ResolvedConfig) (providers.Provider, error) {
+	if err := pool.RegisterProtocol("echo", func(config providers.ResolvedConfig) (providers.Provider, error) {
 		calls++
 		if config.ExtraHeaders != nil {
 			t.Error("expected nil headers without defaults or overrides")
@@ -245,37 +245,37 @@ func TestBuildRequiresBaseURLBeforeCallingBuilder(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := registry.RegisterPreset(providers.Preset{ID: "local", Protocol: "echo"}); err != nil {
+	if err := pool.RegisterPreset(providers.Preset{ID: "local", Protocol: "echo"}); err != nil {
 		t.Fatal(err)
 	}
-	if client, err := registry.Build("local", providers.ClientConfig{BaseURL: "  "}); err == nil || client != nil || calls != 0 {
+	if client, err := pool.Build("local", providers.ClientConfig{BaseURL: "  "}); err == nil || client != nil || calls != 0 {
 		t.Fatalf("Build with blank URL returned %v, %v; builder called %d times", client, err, calls)
 	}
-	if _, err := registry.Build("local", providers.ClientConfig{BaseURL: "http://localhost"}); err != nil || calls != 1 {
+	if _, err := pool.Build("local", providers.ClientConfig{BaseURL: "http://localhost"}); err != nil || calls != 1 {
 		t.Fatalf("Build with runtime URL returned %v; builder called %d times", err, calls)
 	}
 }
 
-func TestBuilderCanUseRegistry(t *testing.T) {
-	registry := providers.NewRegistry()
+func TestBuilderCanUsePool(t *testing.T) {
+	pool := providers.NewPool()
 	build := func(providers.ResolvedConfig) (providers.Provider, error) {
-		preset, err := registry.Get("local")
+		preset, err := pool.Get("local")
 		if err != nil {
 			return nil, err
 		}
 		// Registering also needs the write lock, so a shared lock around Build would deadlock.
 		preset.ID = "copy"
-		return echoProvider{}, registry.RegisterPreset(preset)
+		return echoProvider{}, pool.RegisterPreset(preset)
 	}
-	if err := registry.RegisterProtocol("echo", build); err != nil {
+	if err := pool.RegisterProtocol("echo", build); err != nil {
 		t.Fatal(err)
 	}
-	if err := registry.RegisterPreset(providers.Preset{ID: "local", Protocol: "echo", BaseURL: "http://localhost"}); err != nil {
+	if err := pool.RegisterPreset(providers.Preset{ID: "local", Protocol: "echo", BaseURL: "http://localhost"}); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := registry.Build("local", providers.ClientConfig{})
+		_, err := pool.Build("local", providers.ClientConfig{})
 		done <- err
 	}()
 	select {
@@ -284,6 +284,6 @@ func TestBuilderCanUseRegistry(t *testing.T) {
 			t.Fatal(err)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("builder blocked while accessing its own registry")
+		t.Fatal("builder blocked while accessing its own pool")
 	}
 }

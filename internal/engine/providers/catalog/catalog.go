@@ -9,9 +9,9 @@ import (
 	"github.com/TongTong313/merakcode/internal/engine/providers/siliconflow"
 )
 
-// NewRegistry creates a providers.Registry preloaded with MerakCode's built-in protocols and presets.
-func NewRegistry() (*providers.Registry, error) {
-	registry := providers.NewRegistry()
+// NewPool creates a providers.Pool preloaded with MerakCode's built-in protocols and presets.
+func NewPool() (*providers.Pool, error) {
+	pool := providers.NewPool()
 	entries := []struct {
 		protocol providers.Protocol
 		build    providers.BuildFunc
@@ -23,16 +23,16 @@ func NewRegistry() (*providers.Registry, error) {
 		{providers.ProtocolOpenAICompatible, buildOpenAICompatibleClient},
 	}
 	for _, entry := range entries {
-		if err := registry.RegisterProtocol(entry.protocol, entry.build); err != nil {
+		if err := pool.RegisterProtocol(entry.protocol, entry.build); err != nil {
 			return nil, err
 		}
 	}
 	for _, preset := range defaultPresets() {
-		if err := registry.RegisterPreset(preset); err != nil {
+		if err := pool.RegisterPreset(preset); err != nil {
 			return nil, err
 		}
 	}
-	return registry, nil
+	return pool, nil
 }
 
 func defaultPresets() []providers.Preset {
