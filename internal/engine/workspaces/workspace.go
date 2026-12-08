@@ -79,7 +79,8 @@ func (w *Workspace) ResolvePath(path string) (string, error) {
 	return resolved, nil
 }
 
-// RelPath returns a forward-slash path for display.
+// RelPath returns path relative to the workspace root using forward slashes,
+// or an error if path lies outside the workspace.
 func (w *Workspace) RelPath(path string) (string, error) {
 	relative, err := filepath.Rel(w.root, path)
 	if err != nil || !filepath.IsLocal(relative) {
