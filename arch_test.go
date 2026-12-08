@@ -20,7 +20,8 @@ const modulePath = "github.com/TongTong313/merakcode"
 var allowedInternalDeps = map[string][]string{
 	"internal/engine/messages":                   {},
 	"internal/engine/tools":                      {},
-	"internal/engine/tools/builtin":              {"internal/engine/tools"},
+	"internal/engine/workspaces":                 {},
+	"internal/engine/tools/builtin":              {"internal/engine/tools", "internal/engine/workspaces"},
 	"internal/engine/events":                     {"internal/engine/messages"},
 	"internal/engine/contexts/memories":          {"internal/engine/messages"},
 	"internal/engine/providers":                  {"internal/engine/messages"},
