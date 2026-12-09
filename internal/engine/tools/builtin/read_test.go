@@ -16,12 +16,18 @@ import (
 	"github.com/TongTong313/merakcode/internal/engine/workspaces"
 )
 
-func newReader(t *testing.T) (*workspaces.Workspace, *builtin.ReadTool) {
+func newWorkspace(t *testing.T) *workspaces.Workspace {
 	t.Helper()
 	workspace, err := workspaces.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
+	return workspace
+}
+
+func newReader(t *testing.T) (*workspaces.Workspace, *builtin.ReadTool) {
+	t.Helper()
+	workspace := newWorkspace(t)
 	reader, err := builtin.NewReadTool(workspace)
 	if err != nil {
 		t.Fatal(err)
