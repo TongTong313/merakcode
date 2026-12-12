@@ -3,6 +3,7 @@ module github.com/TongTong313/merakcode
 go 1.27.3
 
 require (
+	github.com/bmatcuk/doublestar/v4 v4.10.7
 	github.com/google/uuid v1.6.0
 	github.com/openai/openai-go/v3 v3.111.0
 )
