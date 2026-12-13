@@ -32,9 +32,21 @@ func checkID(t *testing.T, id, prefix string) {
 }
 
 func TestMessageConstructors(t *testing.T) {
-	first := messages.ToolResult{ToolCallID: "c1", Name: "read", Content: "file"}
-	second := messages.ToolResult{ToolCallID: "c2", Name: "list", Content: "denied", IsError: true}
-	results := []messages.ToolResult{first, second}
+	first := messages.ToolResult{
+		ToolCallID: "c1",
+		Name:       "read",
+		Content:    "file",
+	}
+	second := messages.ToolResult{
+		ToolCallID: "c2",
+		Name:       "list",
+		Content:    "denied",
+		IsError:    true,
+	}
+	results := []messages.ToolResult{
+		first,
+		second,
+	}
 	toolMsg := messages.NewToolResults(results...)
 	results[0].Content = "edited"
 	for _, tc := range []struct {
@@ -43,12 +55,43 @@ func TestMessageConstructors(t *testing.T) {
 		role  messages.Role
 		parts []messages.Part
 	}{
-		{"user", messages.NewUserText("hello"), "user", []messages.Part{{Type: messages.PartText, Text: "hello"}}},
-		{"summary", messages.NewSummary("recap"), "user", []messages.Part{{Type: messages.PartSummary, Text: "recap"}}},
-		{"tool results", toolMsg, "tool", []messages.Part{
-			{Type: messages.PartToolResult, ToolResult: &first},
-			{Type: messages.PartToolResult, ToolResult: &second},
-		}},
+		{
+			name: "user",
+			msg:  messages.NewUserText("hello"),
+			role: "user",
+			parts: []messages.Part{
+				{
+					Type: messages.PartText,
+					Text: "hello",
+				},
+			},
+		},
+		{
+			name: "summary",
+			msg:  messages.NewSummary("recap"),
+			role: "user",
+			parts: []messages.Part{
+				{
+					Type: messages.PartSummary,
+					Text: "recap",
+				},
+			},
+		},
+		{
+			name: "tool results",
+			msg:  toolMsg,
+			role: "tool",
+			parts: []messages.Part{
+				{
+					Type:       messages.PartToolResult,
+					ToolResult: &first,
+				},
+				{
+					Type:       messages.PartToolResult,
+					ToolResult: &second,
+				},
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			checkID(t, tc.msg.ID, "msg_")
@@ -63,28 +106,67 @@ func TestMessageConstructors(t *testing.T) {
 }
 
 func TestTextContent(t *testing.T) {
-	msg := messages.Message{Parts: []messages.Part{
-		{Type: messages.PartReasoning, Text: "thinking"},
-		{Type: messages.PartText, Text: "A"},
-		{Type: messages.PartSummary, Text: "B"},
-		{Type: messages.PartText, Text: "C"},
-	}}
+	msg := messages.Message{
+		Parts: []messages.Part{
+			{
+				Type: messages.PartReasoning,
+				Text: "thinking",
+			},
+			{
+				Type: messages.PartText,
+				Text: "A",
+			},
+			{
+				Type: messages.PartSummary,
+				Text: "B",
+			},
+			{
+				Type: messages.PartText,
+				Text: "C",
+			},
+		},
+	}
 	if got := msg.TextContent(); got != "ABC" {
 		t.Fatalf("TextContent() = %q, want ABC", got)
 	}
 }
 
 func TestToolCalls(t *testing.T) {
-	first := messages.ToolCall{ID: "c1", Name: "list", Arguments: json.RawMessage(`[1]`)}
-	last := messages.ToolCall{ID: "c2", Name: "read", Arguments: json.RawMessage(`[2]`)}
-	msg := messages.Message{Parts: []messages.Part{
-		{Type: messages.PartToolCall, ToolCall: &first},
-		{Type: messages.PartText, Text: "between calls"},
-		{Type: messages.PartToolCall},
-		{Type: messages.PartToolCall, ToolCall: &last},
-	}}
+	first := messages.ToolCall{
+		ID:        "c1",
+		Name:      "list",
+		Arguments: json.RawMessage(`[1]`),
+	}
+	last := messages.ToolCall{
+		ID:        "c2",
+		Name:      "read",
+		Arguments: json.RawMessage(`[2]`),
+	}
+	msg := messages.Message{
+		Parts: []messages.Part{
+			{
+				Type:     messages.PartToolCall,
+				ToolCall: &first,
+			},
+			{
+				Type: messages.PartText,
+				Text: "between calls",
+			},
+			{
+				Type: messages.PartToolCall,
+			},
+			{
+				Type:     messages.PartToolCall,
+				ToolCall: &last,
+			},
+		},
+	}
 	got := msg.ToolCalls()
-	if !reflect.DeepEqual(got, []messages.ToolCall{first, last}) {
+	wantCalls := []messages.ToolCall{
+		first,
+		last,
+	}
+	if !reflect.DeepEqual(got, wantCalls) {
 		t.Fatalf("ToolCalls() = %+v, want both calls in order", got)
 	}
 	got[0].Arguments[1] = '9'
@@ -96,13 +178,34 @@ func TestToolCalls(t *testing.T) {
 func TestMessageClone(t *testing.T) {
 	fixture := func() messages.Message {
 		return messages.Message{
-			ID: "m1", SessionID: "s1", TaskID: "t1", Role: messages.RoleAssistant,
+			ID:        "m1",
+			SessionID: "s1",
+			TaskID:    "t1",
+			Role:      messages.RoleAssistant,
 			Parts: []messages.Part{
-				{Type: messages.PartText, Text: "hello"},
-				{Type: messages.PartToolCall, ToolCall: &messages.ToolCall{ID: "c1", Arguments: json.RawMessage(`[1]`)}},
-				{Type: messages.PartToolResult, ToolResult: &messages.ToolResult{ToolCallID: "c1", Content: "ok"}},
+				{
+					Type: messages.PartText,
+					Text: "hello",
+				},
+				{
+					Type: messages.PartToolCall,
+					ToolCall: &messages.ToolCall{
+						ID:        "c1",
+						Arguments: json.RawMessage(`[1]`),
+					},
+				},
+				{
+					Type: messages.PartToolResult,
+					ToolResult: &messages.ToolResult{
+						ToolCallID: "c1",
+						Content:    "ok",
+					},
+				},
 			},
-			Usage: &messages.Usage{TotalTokens: 5}, CreatedAt: time.Unix(100, 0).UTC(),
+			Usage: &messages.Usage{
+				TotalTokens: 5,
+			},
+			CreatedAt: time.Unix(100, 0).UTC(),
 		}
 	}
 	original := fixture()
@@ -118,7 +221,12 @@ func TestMessageClone(t *testing.T) {
 	if !reflect.DeepEqual(original, fixture()) {
 		t.Fatalf("editing clone changed the original: %+v", original)
 	}
-	for _, msg := range []messages.Message{{}, {Parts: []messages.Part{}}} {
+	for _, msg := range []messages.Message{
+		{},
+		{
+			Parts: []messages.Part{},
+		},
+	} {
 		if got := msg.Clone(); !reflect.DeepEqual(got, msg) {
 			t.Fatalf("cloning empty message changed its shape: %#v", got)
 		}
@@ -128,36 +236,80 @@ func TestMessageClone(t *testing.T) {
 func TestMessageJSON(t *testing.T) {
 	created := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	full := messages.Message{
-		ID: "msg_1", SessionID: "s1", TaskID: "t1", Role: messages.RoleAssistant,
+		ID:        "msg_1",
+		SessionID: "s1",
+		TaskID:    "t1",
+		Role:      messages.RoleAssistant,
 		Parts: []messages.Part{
-			{Type: messages.PartText, Text: "hello"},
-			{Type: messages.PartReasoning, Text: "thinking"},
-			{Type: messages.PartToolCall, ToolCall: &messages.ToolCall{
-				ID: "c1", Name: "read", Arguments: json.RawMessage(`{"path":"a"}`),
-			}},
-			{Type: messages.PartToolResult, ToolResult: &messages.ToolResult{
-				ToolCallID: "c1", Name: "read", Content: "missing", IsError: true,
-			}},
-			{Type: messages.PartSummary, Text: "recap"},
+			{
+				Type: messages.PartText,
+				Text: "hello",
+			},
+			{
+				Type: messages.PartReasoning,
+				Text: "thinking",
+			},
+			{
+				Type: messages.PartToolCall,
+				ToolCall: &messages.ToolCall{
+					ID:        "c1",
+					Name:      "read",
+					Arguments: json.RawMessage(`{"path":"a"}`),
+				},
+			},
+			{
+				Type: messages.PartToolResult,
+				ToolResult: &messages.ToolResult{
+					ToolCallID: "c1",
+					Name:       "read",
+					Content:    "missing",
+					IsError:    true,
+				},
+			},
+			{
+				Type: messages.PartSummary,
+				Text: "recap",
+			},
 		},
-		Usage: &messages.Usage{InputTokens: 2, OutputTokens: 3, TotalTokens: 5}, CreatedAt: created,
+		Usage: &messages.Usage{
+			InputTokens:  2,
+			OutputTokens: 3,
+			TotalTokens:  5,
+		},
+		CreatedAt: created,
 	}
 	for _, tc := range []struct {
 		name string
 		msg  messages.Message
 		wire string
 	}{
-		{"all parts", full, `{
+		{
+			name: "all parts",
+			msg:  full,
+			wire: `{
 			"id":"msg_1","session_id":"s1","task_id":"t1","role":"assistant",
 			"parts":[{"type":"text","text":"hello"},{"type":"reasoning","text":"thinking"},
 				{"type":"tool_call","tool_call":{"id":"c1","name":"read","arguments":{"path":"a"}}},
 				{"type":"tool_result","tool_result":{"tool_call_id":"c1","name":"read","content":"missing","is_error":true}},
 				{"type":"summary","text":"recap"}],
 			"usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5},"created_at":"2026-01-02T03:04:05Z"
-		}`},
-		{"optional fields omitted", messages.Message{
-			ID: "msg_2", Role: messages.RoleSystem, Parts: []messages.Part{{Type: messages.PartText, Text: "hello"}}, CreatedAt: created,
-		}, `{"id":"msg_2","role":"system","parts":[{"type":"text","text":"hello"}],"created_at":"2026-01-02T03:04:05Z"}`},
+		}`,
+		},
+		{
+			name: "optional fields omitted",
+			msg: messages.Message{
+				ID:   "msg_2",
+				Role: messages.RoleSystem,
+				Parts: []messages.Part{
+					{
+						Type: messages.PartText,
+						Text: "hello",
+					},
+				},
+				CreatedAt: created,
+			},
+			wire: `{"id":"msg_2","role":"system","parts":[{"type":"text","text":"hello"}],"created_at":"2026-01-02T03:04:05Z"}`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data, err := json.Marshal(tc.msg)

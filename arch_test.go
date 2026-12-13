@@ -18,18 +18,42 @@ const modulePath = "github.com/TongTong313/merakcode"
 
 // Dependencies are exact module-relative package paths. A trailing slash permits a subtree.
 var allowedInternalDeps = map[string][]string{
-	"internal/engine/messages":                   {},
-	"internal/engine/tools":                      {},
-	"internal/engine/workspaces":                 {},
-	"internal/engine/tools/builtin":              {"internal/engine/tools", "internal/engine/workspaces"},
-	"internal/engine/events":                     {"internal/engine/messages"},
-	"internal/engine/contexts/memories":          {"internal/engine/messages"},
-	"internal/engine/providers":                  {"internal/engine/messages"},
-	"internal/engine/providers/openai":           {"internal/engine/messages", "internal/engine/providers"},
-	"internal/engine/providers/openaicompatible": {"internal/engine/messages", "internal/engine/providers"},
-	"internal/engine/providers/deepseek":         {"internal/engine/messages", "internal/engine/providers"},
-	"internal/engine/providers/siliconflow":      {"internal/engine/messages", "internal/engine/providers"},
-	"internal/engine/providers/bailian":          {"internal/engine/messages", "internal/engine/providers"},
+	"internal/engine/messages":   {},
+	"internal/engine/tools":      {},
+	"internal/engine/workspaces": {},
+	"internal/engine/tools/builtin": {
+		"internal/engine/tools",
+		"internal/engine/workspaces",
+	},
+	"internal/engine/events": {
+		"internal/engine/messages",
+	},
+	"internal/engine/contexts/memories": {
+		"internal/engine/messages",
+	},
+	"internal/engine/providers": {
+		"internal/engine/messages",
+	},
+	"internal/engine/providers/openai": {
+		"internal/engine/messages",
+		"internal/engine/providers",
+	},
+	"internal/engine/providers/openaicompatible": {
+		"internal/engine/messages",
+		"internal/engine/providers",
+	},
+	"internal/engine/providers/deepseek": {
+		"internal/engine/messages",
+		"internal/engine/providers",
+	},
+	"internal/engine/providers/siliconflow": {
+		"internal/engine/messages",
+		"internal/engine/providers",
+	},
+	"internal/engine/providers/bailian": {
+		"internal/engine/messages",
+		"internal/engine/providers",
+	},
 	"internal/engine/providers/catalog": {
 		"internal/engine/providers",
 		"internal/engine/providers/openai",
@@ -38,17 +62,37 @@ var allowedInternalDeps = map[string][]string{
 		"internal/engine/providers/deepseek",
 		"internal/engine/providers/openaicompatible",
 	},
-	"internal/engine/contexts": {"internal/engine/messages", "internal/engine/providers"},
-	"internal/engine/sessions": {"internal/engine/messages", "internal/engine/contexts/memories"},
-	"internal/engine/tasks":    {"internal/engine/messages", "internal/engine/sessions"},
-	"internal/engine/agents": {
-		"internal/engine/messages", "internal/engine/events", "internal/engine/providers",
-		"internal/engine/tools", "internal/engine/contexts", "internal/engine/sessions", "internal/engine/tasks",
+	"internal/engine/contexts": {
+		"internal/engine/messages",
+		"internal/engine/providers",
 	},
-	"sdk":     {"internal/engine/"},
-	"runtime": {"sdk"},
+	"internal/engine/sessions": {
+		"internal/engine/messages",
+		"internal/engine/contexts/memories",
+	},
+	"internal/engine/tasks": {
+		"internal/engine/messages",
+		"internal/engine/sessions",
+	},
+	"internal/engine/agents": {
+		"internal/engine/messages",
+		"internal/engine/events",
+		"internal/engine/providers",
+		"internal/engine/tools",
+		"internal/engine/contexts",
+		"internal/engine/sessions",
+		"internal/engine/tasks",
+	},
+	"sdk": {
+		"internal/engine/",
+	},
+	"runtime": {
+		"sdk",
+	},
 	// Phase 10 uses this command to exercise the engine. Switch it to sdk in Phase 11.
-	"cmd/merak-dev": {"internal/engine/"},
+	"cmd/merak-dev": {
+		"internal/engine/",
+	},
 }
 
 // Only registered adapters may depend on their vendor's Go SDK.
@@ -146,13 +190,35 @@ func TestArchitectureBoundaries(t *testing.T) {
 
 func TestInternalDependencies(t *testing.T) {
 	for _, tc := range []struct {
-		pkg, dependency, wantError string
+		pkg        string
+		dependency string
+		wantError  string
 	}{
-		{"internal/engine/messages", "internal/engine/agents", "architecture violation"},
-		{"internal/engine/events", "internal/engine/messages", ""},
-		{"runtime", "internal/engine/messages", "architecture violation"},
-		{"runtime", "sdk", ""},
-		{"sdk", "internal/engine/agents", ""},
+		{
+			pkg:        "internal/engine/messages",
+			dependency: "internal/engine/agents",
+			wantError:  "architecture violation",
+		},
+		{
+			pkg:        "internal/engine/events",
+			dependency: "internal/engine/messages",
+			wantError:  "",
+		},
+		{
+			pkg:        "runtime",
+			dependency: "internal/engine/messages",
+			wantError:  "architecture violation",
+		},
+		{
+			pkg:        "runtime",
+			dependency: "sdk",
+			wantError:  "",
+		},
+		{
+			pkg:        "sdk",
+			dependency: "internal/engine/agents",
+			wantError:  "",
+		},
 	} {
 		t.Run(tc.pkg+"_imports_"+tc.dependency, func(t *testing.T) {
 			checkImport(t, tc.pkg, modulePath+"/"+tc.dependency, tc.wantError)
@@ -161,7 +227,11 @@ func TestInternalDependencies(t *testing.T) {
 }
 
 func TestPackageRegistration(t *testing.T) {
-	for _, pkg := range []string{"internal/engine/unknown", "sdk/unknown", "runtime/unknown"} {
+	for _, pkg := range []string{
+		"internal/engine/unknown",
+		"sdk/unknown",
+		"runtime/unknown",
+	} {
 		t.Run(pkg, func(t *testing.T) {
 			checkImport(t, pkg, "fmt", "unregistered package")
 		})
@@ -178,7 +248,13 @@ func TestPackageRegistration(t *testing.T) {
 
 func TestPeerAdapterIsolation(t *testing.T) {
 	const base = "internal/engine/providers/"
-	peers := []string{"openai", "bailian", "siliconflow", "deepseek", "openaicompatible"}
+	peers := []string{
+		"openai",
+		"bailian",
+		"siliconflow",
+		"deepseek",
+		"openaicompatible",
+	}
 	for _, peer := range peers {
 		checkImport(t, base+peer, "github.com/openai/openai-go/v3/option", "")
 		for _, other := range peers {

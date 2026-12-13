@@ -40,7 +40,9 @@ func NewEditTool(workspace *workspaces.Workspace) (*EditTool, error) {
 	if workspace == nil {
 		return nil, errors.New("builtin: workspace is required")
 	}
-	return &EditTool{workspace: workspace}, nil
+	return &EditTool{
+		workspace: workspace,
+	}, nil
 }
 
 // Definition describes the edit tool to its caller.

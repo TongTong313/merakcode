@@ -46,11 +46,16 @@ func New(root string) (*Workspace, error) {
 	if !info.IsDir() {
 		return nil, fmt.Errorf("workspace root %q is not a directory", root)
 	}
-	return &Workspace{root: canonical, snapshots: make(map[string]fileSnapshot)}, nil
+	return &Workspace{
+		root:      canonical,
+		snapshots: make(map[string]fileSnapshot),
+	}, nil
 }
 
 // Root returns the canonical absolute workspace directory.
-func (w *Workspace) Root() string { return w.root }
+func (w *Workspace) Root() string {
+	return w.root
+}
 
 // ResolvePath returns the canonical path within the workspace, including missing descendants.
 func (w *Workspace) ResolvePath(path string) (string, error) {
@@ -237,7 +242,10 @@ func (w *Workspace) recordSnapshot(path string, info fs.FileInfo) {
 			return
 		}
 	}
-	snapshot := fileSnapshot{size: info.Size(), modTime: info.ModTime()}
+	snapshot := fileSnapshot{
+		size:    info.Size(),
+		modTime: info.ModTime(),
+	}
 	w.mu.Lock()
 	w.snapshots[filepath.Clean(path)] = snapshot
 	w.mu.Unlock()

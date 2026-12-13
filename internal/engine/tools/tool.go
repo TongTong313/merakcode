@@ -29,12 +29,17 @@ type Tool interface {
 
 // TextResult returns successful tool output.
 func TextResult(output string) Result {
-	return Result{Output: output}
+	return Result{
+		Output: output,
+	}
 }
 
 // ErrorResult formats a recoverable failure for the model.
 func ErrorResult(format string, args ...any) Result {
-	return Result{Output: fmt.Sprintf(format, args...), IsError: true}
+	return Result{
+		Output:  fmt.Sprintf(format, args...),
+		IsError: true,
+	}
 }
 
 // DecodeArgs decodes one JSON object into T. Blank input means {}, and errors return the zero value of T.

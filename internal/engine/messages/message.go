@@ -81,24 +81,42 @@ func NewID(prefix string) string {
 }
 
 func NewUserText(text string) Message {
-	return newMessage(RoleUser, []Part{{Type: PartText, Text: text}})
+	return newMessage(RoleUser, []Part{
+		{
+			Type: PartText,
+			Text: text,
+		},
+	})
 }
 
 func NewToolResults(results ...ToolResult) Message {
 	parts := make([]Part, len(results))
 	for i, result := range results {
-		parts[i] = Part{Type: PartToolResult, ToolResult: &result}
+		parts[i] = Part{
+			Type:       PartToolResult,
+			ToolResult: &result,
+		}
 	}
 	return newMessage(RoleTool, parts)
 }
 
 // NewSummary records a history summary as user-role content for model providers.
 func NewSummary(text string) Message {
-	return newMessage(RoleUser, []Part{{Type: PartSummary, Text: text}})
+	return newMessage(RoleUser, []Part{
+		{
+			Type: PartSummary,
+			Text: text,
+		},
+	})
 }
 
 func newMessage(role Role, parts []Part) Message {
-	return Message{ID: NewID("msg"), Role: role, Parts: parts, CreatedAt: time.Now().UTC()}
+	return Message{
+		ID:        NewID("msg"),
+		Role:      role,
+		Parts:     parts,
+		CreatedAt: time.Now().UTC(),
+	}
 }
 
 // TextContent joins text and summary parts in order, excluding reasoning.

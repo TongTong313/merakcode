@@ -39,7 +39,9 @@ func NewReadTool(workspace *workspaces.Workspace) (*ReadTool, error) {
 	if workspace == nil {
 		return nil, errors.New("builtin: workspace is required")
 	}
-	return &ReadTool{workspace: workspace}, nil
+	return &ReadTool{
+		workspace: workspace,
+	}, nil
 }
 
 // Definition describes the read tool to its caller.
@@ -58,11 +60,14 @@ func (r *ReadTool) Definition() tools.Definition {
       "description": "File path relative to the workspace root, or an absolute path inside the workspace."
     },
     "offset": {
-      "type": "integer", "minimum": 1,
+      "type": "integer",
+      "minimum": 1,
       "description": "First line to return, counting from 1. Defaults to 1."
     },
     "limit": {
-      "type": "integer", "minimum": 1, "maximum": 2000,
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2000,
       "description": "Maximum number of lines to return. Defaults to 2000."
     }
   },
@@ -207,7 +212,9 @@ func checkReadFile(path string, info fs.FileInfo) error {
 }
 
 // isBinarySample identifies binary content by a NUL byte in the sampled prefix.
-func isBinarySample(sample []byte) bool { return bytes.IndexByte(sample, 0) >= 0 }
+func isBinarySample(sample []byte) bool {
+	return bytes.IndexByte(sample, 0) >= 0
+}
 
 // readLineBounded consumes a logical line, retaining only its prefix. A zero limit skips it.
 func readLineBounded(ctx context.Context, reader *bufio.Reader, maxCaptureBytes int) (string, bool, error) {

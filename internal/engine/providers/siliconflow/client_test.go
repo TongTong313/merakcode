@@ -34,12 +34,20 @@ data: [DONE]
 `)
 	}))
 	defer server.Close()
-	client, err := siliconflow.NewClient(siliconflow.Config{BaseURL: server.URL + "/v1", APIKey: "test-key"})
+	client, err := siliconflow.NewClient(siliconflow.Config{
+		BaseURL: server.URL + "/v1",
+		APIKey:  "test-key",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var events []providers.StreamEvent
-	request := providers.Request{Messages: []messages.Message{messages.NewUserText("hi")}, MaxTokens: 12}
+	request := providers.Request{
+		Messages: []messages.Message{
+			messages.NewUserText("hi"),
+		},
+		MaxTokens: 12,
+	}
 	reply, err := client.Stream(t.Context(), request, func(event providers.StreamEvent) error {
 		events = append(events, event)
 		return nil
@@ -48,8 +56,14 @@ data: [DONE]
 		t.Fatal(err)
 	}
 	want := []providers.StreamEvent{
-		{Type: providers.EventTextDelta, Text: "hello"},
-		{Type: providers.EventDone, FinishReason: "stop"},
+		{
+			Type: providers.EventTextDelta,
+			Text: "hello",
+		},
+		{
+			Type:         providers.EventDone,
+			FinishReason: "stop",
+		},
 	}
 	if !reflect.DeepEqual(events, want) || reply.Role != messages.RoleAssistant || reply.TextContent() != "hello" || reply.ID == "" || reply.CreatedAt.IsZero() {
 		t.Fatalf("reply = %+v, events = %+v", reply, events)
@@ -61,8 +75,20 @@ func TestInvalidConfig(t *testing.T) {
 		config siliconflow.Config
 		want   string
 	}{
-		{siliconflow.Config{APIKey: " "}, "siliconflow: api key is required"},
-		{siliconflow.Config{APIKey: "test-key", BaseURL: "http://localhost", MaxRetries: new(-1)}, "siliconflow: max retries must be non-negative"},
+		{
+			siliconflow.Config{
+				APIKey: " ",
+			},
+			"siliconflow: api key is required",
+		},
+		{
+			siliconflow.Config{
+				APIKey:     "test-key",
+				BaseURL:    "http://localhost",
+				MaxRetries: new(-1),
+			},
+			"siliconflow: max retries must be non-negative",
+		},
 	} {
 		if _, err := siliconflow.NewClient(tc.config); err == nil || err.Error() != tc.want {
 			t.Errorf("want %q, got %v", tc.want, err)
@@ -73,7 +99,9 @@ func TestInvalidConfig(t *testing.T) {
 // Capture the destination in memory so testing the official default never needs a real API key.
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
-func (fn roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
+func (fn roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return fn(r)
+}
 
 func TestDefaultEndpoint(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "host-secret")
@@ -87,11 +115,21 @@ func TestDefaultEndpoint(t *testing.T) {
 		}
 		return &http.Response{
 			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Type": {"text/event-stream"}},
-			Body:       io.NopCloser(strings.NewReader("data: [DONE]\n\n")),
+			Header: http.Header{
+				"Content-Type": {
+					"text/event-stream",
+				},
+			},
+			Body: io.NopCloser(strings.NewReader("data: [DONE]\n\n")),
 		}, nil
 	})
-	client, err := siliconflow.NewClient(siliconflow.Config{APIKey: "test-key", BaseURL: " ", HTTPClient: &http.Client{Transport: transport}})
+	client, err := siliconflow.NewClient(siliconflow.Config{
+		APIKey:  "test-key",
+		BaseURL: " ",
+		HTTPClient: &http.Client{
+			Transport: transport,
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -38,13 +38,20 @@ func readForEdit(t *testing.T, content string) (*builtin.EditTool, string) {
 
 func edit(t *testing.T, editor *builtin.EditTool, path, oldText, newText string) tools.Result {
 	t.Helper()
-	return runEdit(t, editor, map[string]any{"path": path, "old_string": oldText, "new_string": newText})
+	return runEdit(t, editor, map[string]any{
+		"path":       path,
+		"old_string": oldText,
+		"new_string": newText,
+	})
 }
 
 func editAll(t *testing.T, editor *builtin.EditTool, oldText, newText string) tools.Result {
 	t.Helper()
 	return runEdit(t, editor, map[string]any{
-		"path": "a.txt", "old_string": oldText, "new_string": newText, "replace_all": true,
+		"path":        "a.txt",
+		"old_string":  oldText,
+		"new_string":  newText,
+		"replace_all": true,
 	})
 }
 
@@ -118,7 +125,10 @@ func TestEditRequiresExplicitReplacement(t *testing.T) {
 
 func TestEditRejectsUnchangedText(t *testing.T) {
 	editor, path := readForEdit(t, "keep\n")
-	for _, replacement := range []string{"keep\n", "keep\r\n"} {
+	for _, replacement := range []string{
+		"keep\n",
+		"keep\r\n",
+	} {
 		got := edit(t, editor, "a.txt", "keep\n", replacement)
 		if !got.IsError || !strings.Contains(got.Output, "must differ") {
 			t.Fatalf("unchanged text: %+v", got)
@@ -136,9 +146,18 @@ func TestEditDeletesOnlyMatchedText(t *testing.T) {
 }
 
 func TestEditRequiresExactWhitespace(t *testing.T) {
-	for _, row := range []struct{ content, target string }{
-		{"foo  \n", "foo\n"},
-		{"a\n\nb\n", "  \n"},
+	for _, row := range []struct {
+		content string
+		target  string
+	}{
+		{
+			"foo  \n",
+			"foo\n",
+		},
+		{
+			"a\n\nb\n",
+			"  \n",
+		},
 	} {
 		editor, path := readForEdit(t, row.content)
 		got := edit(t, editor, "a.txt", row.target, "replacement")
@@ -225,10 +244,22 @@ func TestEditRequiresExistingFile(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(workspace.Root(), "dir"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, row := range []struct{ path, message string }{
-		{"missing", "does not exist"},
-		{".", "not a regular file"},
-		{"dir", "not a regular file"},
+	for _, row := range []struct {
+		path    string
+		message string
+	}{
+		{
+			"missing",
+			"does not exist",
+		},
+		{
+			".",
+			"not a regular file",
+		},
+		{
+			"dir",
+			"not a regular file",
+		},
 	} {
 		got := edit(t, editor, row.path, "old", "new")
 		if !got.IsError || !strings.Contains(got.Output, row.message) {
@@ -280,7 +311,10 @@ func TestEditRejectsOversizedOutput(t *testing.T) {
 }
 
 func TestEditRejectsBinaryAnywhere(t *testing.T) {
-	for _, content := range []string{"text\x00", "text" + strings.Repeat("x", 508) + "\x00"} {
+	for _, content := range []string{
+		"text\x00",
+		"text" + strings.Repeat("x", 508) + "\x00",
+	} {
 		workspace := newWorkspace(t)
 		if got := write(t, newWriter(t, workspace), "binary", content); got.IsError {
 			t.Fatal(got.Output)
@@ -323,7 +357,10 @@ func TestEditReportsAmbiguousLines(t *testing.T) {
 	const content = "item\nkeep\nitem\nkeep\nitem\n"
 	editor, path := readForEdit(t, content)
 	got := runEdit(t, editor, map[string]any{
-		"path": "a.txt", "old_string": "item", "new_string": "new", "replace_all": false,
+		"path":        "a.txt",
+		"old_string":  "item",
+		"new_string":  "new",
+		"replace_all": false,
 	})
 	if !got.IsError || !strings.Contains(got.Output, "matched 3 times (lines 1, 3, 5)") {
 		t.Fatalf("ambiguous lines: %+v", got)
@@ -385,7 +422,10 @@ func TestEditPreservesWindowsText(t *testing.T) {
 }
 
 func TestEditKeepsLFWithWindowsReplacement(t *testing.T) {
-	for _, prefix := range []string{"", "\ufeff"} {
+	for _, prefix := range []string{
+		"",
+		"\ufeff",
+	} {
 		editor, path := readForEdit(t, prefix+"first\ntail\n")
 		got := edit(t, editor, "a.txt", "first", prefix+"one\r\ntwo")
 		if got.IsError {
@@ -396,10 +436,26 @@ func TestEditKeepsLFWithWindowsReplacement(t *testing.T) {
 }
 
 func TestEditUsesDominantLineEnding(t *testing.T) {
-	for _, row := range []struct{ name, input, want string }{
-		{"LF", "a\r\nb\nc\nd\n", "a\nB\nc\nd\n"},
-		{"CRLF", "a\r\nb\r\nc\r\nd\n", "a\r\nB\r\nc\r\nd\r\n"},
-		{"tie", "a\r\nb\n", "a\nB\n"},
+	for _, row := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			"LF",
+			"a\r\nb\nc\nd\n",
+			"a\nB\nc\nd\n",
+		},
+		{
+			"CRLF",
+			"a\r\nb\r\nc\r\nd\n",
+			"a\r\nB\r\nc\r\nd\r\n",
+		},
+		{
+			"tie",
+			"a\r\nb\n",
+			"a\nB\n",
+		},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			editor, path := readForEdit(t, row.input)
@@ -434,11 +490,31 @@ func TestEditCountsRestoredCRLFInOutputLimit(t *testing.T) {
 
 func TestEditPreservesOneBOM(t *testing.T) {
 	const header = "\ufeff"
-	for _, row := range []struct{ name, oldText, newText string }{
-		{"neither", "first", "new"},
-		{"both", header + "first", header + "new"},
-		{"target only", header + "first", "new"},
-		{"replacement only", "first", header + "new"},
+	for _, row := range []struct {
+		name    string
+		oldText string
+		newText string
+	}{
+		{
+			"neither",
+			"first",
+			"new",
+		},
+		{
+			"both",
+			header + "first",
+			header + "new",
+		},
+		{
+			"target only",
+			header + "first",
+			"new",
+		},
+		{
+			"replacement only",
+			"first",
+			header + "new",
+		},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			editor, path := readForEdit(t, header+"first\ntail")
@@ -486,7 +562,17 @@ func TestEditToolDefinition(t *testing.T) {
 	if definition.Name != "edit" {
 		t.Fatalf("registered name = %q", definition.Name)
 	}
-	for _, word := range []string{"exact", "read", "replace_all", "empty", "delete", "crlf", "bom", "binary", "4 mib"} {
+	for _, word := range []string{
+		"exact",
+		"read",
+		"replace_all",
+		"empty",
+		"delete",
+		"crlf",
+		"bom",
+		"binary",
+		"4 mib",
+	} {
 		if !strings.Contains(strings.ToLower(definition.Description), word) {
 			t.Errorf("missing %q in edit description", word)
 		}
@@ -496,16 +582,28 @@ func TestEditToolDefinition(t *testing.T) {
 		Type                 string
 		Required             []string
 		AdditionalProperties *bool
-		Properties           map[string]struct{ Type, Description string }
+		Properties           map[string]struct {
+			Type        string
+			Description string
+		}
 	}
 	if err := json.Unmarshal(definition.Parameters, &schema); err != nil {
 		t.Fatal(err)
 	}
 	if schema.Type != "object" || schema.AdditionalProperties == nil || *schema.AdditionalProperties ||
-		!slices.Equal(schema.Required, []string{"path", "old_string", "new_string"}) || len(schema.Properties) != 4 {
+		!slices.Equal(schema.Required, []string{
+			"path",
+			"old_string",
+			"new_string",
+		}) || len(schema.Properties) != 4 {
 		t.Fatalf("unexpected edit schema: %s", definition.Parameters)
 	}
-	for name, kind := range map[string]string{"path": "string", "old_string": "string", "new_string": "string", "replace_all": "boolean"} {
+	for name, kind := range map[string]string{
+		"path":        "string",
+		"old_string":  "string",
+		"new_string":  "string",
+		"replace_all": "boolean",
+	} {
 		if field := schema.Properties[name]; field.Type != kind || field.Description == "" {
 			t.Errorf("unexpected schema for %s: %+v", name, field)
 		}
@@ -520,9 +618,18 @@ func TestEditToolDefinition(t *testing.T) {
 func TestEditRejectsInvalidPath(t *testing.T) {
 	workspace := newWorkspace(t)
 	editor := newEditor(t, workspace)
-	for _, row := range []struct{ path, message string }{
-		{"", "invalid workspace path"},
-		{"../escape.txt", "outside workspace"},
+	for _, row := range []struct {
+		path    string
+		message string
+	}{
+		{
+			"",
+			"invalid workspace path",
+		},
+		{
+			"../escape.txt",
+			"outside workspace",
+		},
 	} {
 		got := edit(t, editor, row.path, "old", "new")
 		if !got.IsError || !strings.Contains(got.Output, row.message) {
@@ -593,7 +700,11 @@ func TestEditCanceledAfterStart(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	// Cancel after the first search check so Execute reaches the pre-write cancellation check.
-	checkCtx := &triggerAfterChecks{Context: ctx, remaining: 2, onTrigger: cancel}
+	checkCtx := &triggerAfterChecks{
+		Context:   ctx,
+		remaining: 2,
+		onTrigger: cancel,
+	}
 	args := json.RawMessage(`{"path":"a.txt","old_string":"old","new_string":"new"}`)
 	got, err := editor.Execute(checkCtx, args)
 	if !errors.Is(err, context.Canceled) || got != (tools.Result{}) || checkCtx.remaining != 0 {
@@ -608,7 +719,11 @@ func TestEditCanceledDuringSearch(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	// With replace_all=false, finishing the scan would return a tool error instead of context.Canceled.
-	checkCtx := &triggerAfterChecks{Context: ctx, remaining: 2, onTrigger: cancel}
+	checkCtx := &triggerAfterChecks{
+		Context:   ctx,
+		remaining: 2,
+		onTrigger: cancel,
+	}
 	args := json.RawMessage(`{"path":"a.txt","old_string":"item","new_string":"new"}`)
 	got, err := editor.Execute(checkCtx, args)
 	if !errors.Is(err, context.Canceled) || got != (tools.Result{}) || checkCtx.remaining != 0 {

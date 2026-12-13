@@ -37,7 +37,9 @@ func NewWriteTool(workspace *workspaces.Workspace) (*WriteTool, error) {
 	if workspace == nil {
 		return nil, errors.New("builtin: workspace is required")
 	}
-	return &WriteTool{workspace: workspace}, nil
+	return &WriteTool{
+		workspace: workspace,
+	}, nil
 }
 
 // Definition describes the write tool to its caller.

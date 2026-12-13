@@ -22,7 +22,9 @@ func TestShortTermHistory(t *testing.T) {
 	checkHistory(t, history, first, second)
 
 	summary := messages.NewSummary("recap")
-	if err := history.Replace([]messages.Message{summary}); err != nil {
+	if err := history.Replace([]messages.Message{
+		summary,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	checkHistory(t, history, summary)
@@ -46,10 +48,15 @@ func checkHistory(t *testing.T, history memories.ShortTerm, want ...messages.Mes
 }
 
 func TestHistoryOwnsItsMessages(t *testing.T) {
-	for _, operation := range []string{"Append", "Replace"} {
+	for _, operation := range []string{
+		"Append",
+		"Replace",
+	} {
 		t.Run(operation, func(t *testing.T) {
 			var history memories.ShortTerm = memories.NewInMemory()
-			input := []messages.Message{messages.NewUserText("original")}
+			input := []messages.Message{
+				messages.NewUserText("original"),
+			}
 			want := input[0].Clone()
 			var err error
 			switch operation {
@@ -104,7 +111,12 @@ func TestConcurrentHistory(t *testing.T) {
 
 	start := make(chan struct{})
 	var workers sync.WaitGroup
-	for _, operation := range []string{"Append", "Append", "Replace", "Messages"} {
+	for _, operation := range []string{
+		"Append",
+		"Append",
+		"Replace",
+		"Messages",
+	} {
 		workers.Go(func() {
 			<-start
 			for range 80 {
@@ -113,7 +125,9 @@ func TestConcurrentHistory(t *testing.T) {
 				case "Append":
 					err = history.Append(first, second)
 				case "Replace":
-					err = history.Replace([]messages.Message{summary})
+					err = history.Replace([]messages.Message{
+						summary,
+					})
 				case "Messages":
 					checkSnapshot()
 				}

@@ -28,7 +28,10 @@ func newWriter(t *testing.T, workspace *workspaces.Workspace) *builtin.WriteTool
 
 func write(t *testing.T, writer *builtin.WriteTool, path, content string) tools.Result {
 	t.Helper()
-	args, err := json.Marshal(map[string]string{"path": path, "content": content})
+	args, err := json.Marshal(map[string]string{
+		"path":    path,
+		"content": content,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,8 +118,14 @@ func TestWriteEmptyContentMustBeExplicit(t *testing.T) {
 	if got := read(t, reader, `{"path":"old"}`); got.IsError {
 		t.Fatal(got.Output)
 	}
-	for _, name := range []string{"old", "empty"} {
-		for _, field := range []string{"", `,"content":null`} {
+	for _, name := range []string{
+		"old",
+		"empty",
+	} {
+		for _, field := range []string{
+			"",
+			`,"content":null`,
+		} {
 			args := json.RawMessage(`{"path":"` + name + `"` + field + `}`)
 			got, err := writer.Execute(t.Context(), args)
 			if err != nil || !got.IsError || !strings.Contains(got.Output, "content is required") {
@@ -126,9 +135,18 @@ func TestWriteEmptyContentMustBeExplicit(t *testing.T) {
 			requireMissing(t, filepath.Join(workspace.Root(), "empty"))
 		}
 	}
-	for _, row := range []struct{ name, summary string }{
-		{"empty", "created empty (0 lines, 0 bytes)"},
-		{"old", "updated old (0 lines, 0 bytes)"},
+	for _, row := range []struct {
+		name    string
+		summary string
+	}{
+		{
+			"empty",
+			"created empty (0 lines, 0 bytes)",
+		},
+		{
+			"old",
+			"updated old (0 lines, 0 bytes)",
+		},
 	} {
 		got := write(t, writer, row.name, "")
 		if got.IsError || got.Output != row.summary {
@@ -150,7 +168,10 @@ func TestWriteSizeLimitInBytes(t *testing.T) {
 		t.Fatalf("exact byte limit: %+v", got)
 	}
 	requireContent(t, filepath.Join(workspace.Root(), "fits"), content)
-	for _, name := range []string{"new", "fits"} {
+	for _, name := range []string{
+		"new",
+		"fits",
+	} {
 		got := write(t, writer, name, content+"x")
 		if !got.IsError || !strings.Contains(got.Output, "2097152") || !strings.Contains(got.Output, "edit") {
 			t.Fatalf("oversized write to %q: %+v", name, got)
@@ -166,7 +187,12 @@ func TestWriteRejectsDirectoryPaths(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(workspace.Root(), "dir"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{".", "dir", "newdir/", "newdir" + string(filepath.Separator)} {
+	for _, path := range []string{
+		".",
+		"dir",
+		"newdir/",
+		"newdir" + string(filepath.Separator),
+	} {
 		got := write(t, writer, path, "text")
 		if !got.IsError || !strings.Contains(got.Output, "directory") {
 			t.Errorf("directory path %q: %+v", path, got)
@@ -178,9 +204,18 @@ func TestWriteRejectsDirectoryPaths(t *testing.T) {
 func TestWriteRejectsInvalidPath(t *testing.T) {
 	workspace := newWorkspace(t)
 	writer := newWriter(t, workspace)
-	for _, row := range []struct{ path, message string }{
-		{"", "invalid workspace path"},
-		{"../escape.txt", "outside workspace"},
+	for _, row := range []struct {
+		path    string
+		message string
+	}{
+		{
+			"",
+			"invalid workspace path",
+		},
+		{
+			"../escape.txt",
+			"outside workspace",
+		},
 	} {
 		got := write(t, writer, row.path, "text")
 		if !got.IsError || !strings.Contains(got.Output, row.message) {
@@ -232,7 +267,10 @@ func TestWritePermissions(t *testing.T) {
 	workspace, reader := newReader(t)
 	writer := newWriter(t, workspace)
 	path := filepath.Join(workspace.Root(), "script")
-	for _, want := range []os.FileMode{0o644, 0o755} {
+	for _, want := range []os.FileMode{
+		0o644,
+		0o755,
+	} {
 		if want == 0o755 {
 			if err := os.Chmod(path, want); err != nil {
 				t.Fatal(err)
@@ -277,7 +315,10 @@ func TestWriteCanceledAfterStart(t *testing.T) {
 	writer := newWriter(t, workspace)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	got, err := writer.Execute(cancelAfterStart{ctx, cancel}, json.RawMessage(`{"path":"nested/file","content":"hello"}`))
+	got, err := writer.Execute(cancelAfterStart{
+		Context: ctx,
+		cancel:  cancel,
+	}, json.RawMessage(`{"path":"nested/file","content":"hello"}`))
 	if !errors.Is(err, context.Canceled) || got != (tools.Result{}) {
 		t.Fatalf("interrupted write: %+v, %v", got, err)
 	}
@@ -294,7 +335,14 @@ func TestWriteToolDefinition(t *testing.T) {
 	if definition.Name != "write" {
 		t.Fatalf("registered name = %q", definition.Name)
 	}
-	for _, word := range []string{"workspace", "parent directories", "overwrite", "read", "edit", "2 mib"} {
+	for _, word := range []string{
+		"workspace",
+		"parent directories",
+		"overwrite",
+		"read",
+		"edit",
+		"2 mib",
+	} {
 		if !strings.Contains(strings.ToLower(definition.Description), word) {
 			t.Fatalf("missing %q in write description", word)
 		}
@@ -303,13 +351,19 @@ func TestWriteToolDefinition(t *testing.T) {
 		Type                 string
 		Required             []string
 		AdditionalProperties *bool
-		Properties           map[string]struct{ Type, Description string }
+		Properties           map[string]struct {
+			Type        string
+			Description string
+		}
 	}
 	if err := json.Unmarshal(definition.Parameters, &schema); err != nil {
 		t.Fatal(err)
 	}
 	if schema.Type != "object" || schema.AdditionalProperties == nil || *schema.AdditionalProperties ||
-		!slices.Equal(schema.Required, []string{"path", "content"}) || len(schema.Properties) != 2 {
+		!slices.Equal(schema.Required, []string{
+			"path",
+			"content",
+		}) || len(schema.Properties) != 2 {
 		t.Fatalf("unexpected write schema: %s", definition.Parameters)
 	}
 	for _, name := range schema.Required {

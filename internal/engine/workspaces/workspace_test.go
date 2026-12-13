@@ -27,7 +27,11 @@ func TestWorkspacePaths(t *testing.T) {
 	if err := os.WriteFile(existing, []byte("hello"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"note.txt", existing, "new/deep/file.txt"} {
+	for _, path := range []string{
+		"note.txt",
+		existing,
+		"new/deep/file.txt",
+	} {
 		resolved, err := workspace.ResolvePath(path)
 		if err != nil {
 			t.Fatal(err)
@@ -54,7 +58,12 @@ func TestNewRequiresExistingDirectory(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"", "   ", filepath.Join(root, "missing"), file} {
+	for _, path := range []string{
+		"",
+		"   ",
+		filepath.Join(root, "missing"),
+		file,
+	} {
 		if _, err := workspaces.New(path); err == nil {
 			t.Errorf("New(%q) accepted an invalid root", path)
 		}
@@ -64,7 +73,15 @@ func TestNewRequiresExistingDirectory(t *testing.T) {
 func TestRejectInvalidPaths(t *testing.T) {
 	workspace := newWorkspace(t)
 	sibling := workspace.Root() + "-secret"
-	paths := []string{"", "  ", "file\x00.txt", "../outside", "a/../../outside", sibling, filepath.Join(sibling, "new")}
+	paths := []string{
+		"",
+		"  ",
+		"file\x00.txt",
+		"../outside",
+		"a/../../outside",
+		sibling,
+		filepath.Join(sibling, "new"),
+	}
 	if volume := filepath.VolumeName(workspace.Root()); volume != "" {
 		drive := "X:"
 		if volume == drive {
@@ -115,7 +132,12 @@ func TestResolveSymlinkTargets(t *testing.T) {
 	makeSymlink(t, filepath.Join(outside, "missing"), filepath.Join(root, "dangling"))
 	makeSymlink(t, "cycle-b", filepath.Join(root, "cycle-a"))
 	makeSymlink(t, "cycle-a", filepath.Join(root, "cycle-b"))
-	for _, path := range []string{"outside", "outside/new", "dangling", "cycle-a"} {
+	for _, path := range []string{
+		"outside",
+		"outside/new",
+		"dangling",
+		"cycle-a",
+	} {
 		if _, err := workspace.ResolvePath(path); err == nil {
 			t.Errorf("ResolvePath(%q) accepted unsafe link", path)
 		}
@@ -125,7 +147,11 @@ func TestResolveSymlinkTargets(t *testing.T) {
 	}
 	makeSymlink(t, "inside", filepath.Join(root, "live"))
 	makeSymlink(t, "inside/missing", filepath.Join(root, "future"))
-	for alias, target := range map[string]string{"live": "inside", "live/new": "inside/new", "future": "inside/missing"} {
+	for alias, target := range map[string]string{
+		"live":     "inside",
+		"live/new": "inside/new",
+		"future":   "inside/missing",
+	} {
 		got, err := workspace.ResolvePath(alias)
 		if err != nil || got != filepath.Join(root, target) {
 			t.Errorf("ResolvePath(%q) = %q, %v; want %q", alias, got, err, filepath.Join(root, target))
@@ -142,7 +168,11 @@ func TestChecksDistinguishCreateFromEdit(t *testing.T) {
 	if err := workspace.CheckEditable(missing); err == nil {
 		t.Error("editing a missing file succeeded")
 	}
-	for _, path := range []string{workspace.Root(), t.TempDir(), filepath.Join(t.TempDir(), "new")} {
+	for _, path := range []string{
+		workspace.Root(),
+		t.TempDir(),
+		filepath.Join(t.TempDir(), "new"),
+	} {
 		if err := workspace.CheckWritable(path); err == nil {
 			t.Errorf("writing %q allowed", path)
 		}
@@ -154,7 +184,10 @@ func TestChecksDistinguishCreateFromEdit(t *testing.T) {
 
 func checkExisting(t *testing.T, workspace *workspaces.Workspace, path, wantMessage string) {
 	t.Helper()
-	for name, check := range map[string]func(string) error{"write": workspace.CheckWritable, "edit": workspace.CheckEditable} {
+	for name, check := range map[string]func(string) error{
+		"write": workspace.CheckWritable,
+		"edit":  workspace.CheckEditable,
+	} {
 		err := check(path)
 		if wantMessage == "" {
 			if err != nil {
@@ -168,7 +201,10 @@ func checkExisting(t *testing.T, workspace *workspaces.Workspace, path, wantMess
 
 func TestReadPermitsChangingExistingFile(t *testing.T) {
 	workspace := newWorkspace(t)
-	for _, name := range []string{"supplied-info", "lookup-info"} {
+	for _, name := range []string{
+		"supplied-info",
+		"lookup-info",
+	} {
 		path := filepath.Join(workspace.Root(), name)
 		if err := os.WriteFile(path, nil, 0600); err != nil {
 			t.Fatal(err)
@@ -187,7 +223,10 @@ func TestReadPermitsChangingExistingFile(t *testing.T) {
 }
 
 func TestSnapshotChecksSizeAndModificationTime(t *testing.T) {
-	for _, change := range []string{"size", "modification time"} {
+	for _, change := range []string{
+		"size",
+		"modification time",
+	} {
 		t.Run(change, func(t *testing.T) {
 			workspace := newWorkspace(t)
 			path := filepath.Join(workspace.Root(), "note")
@@ -270,7 +309,11 @@ func TestChecksResolveLinksWithoutPriorResolvePath(t *testing.T) {
 	live := filepath.Join(alias, "existing")
 	missing := filepath.Join(workspace.Root(), "dangling")
 	makeSymlink(t, filepath.Join(outside, "missing"), missing)
-	for _, path := range []string{live, missing, filepath.Join(alias, "new")} {
+	for _, path := range []string{
+		live,
+		missing,
+		filepath.Join(alias, "new"),
+	} {
 		checkExisting(t, workspace, path, "outside workspace")
 	}
 }
@@ -285,7 +328,10 @@ func TestParentOfLinkedDirectoryUsesRealParent(t *testing.T) {
 	// Keep the parent component so the filesystem can interpret it after following the link.
 	input := filepath.FromSlash("alias/../new.txt")
 	makeSymlink(t, input, filepath.Join(workspace.Root(), "future-note"))
-	for _, path := range []string{input, "future-note"} {
+	for _, path := range []string{
+		input,
+		"future-note",
+	} {
 		got, err := workspace.ResolvePath(path)
 		want := filepath.Join(workspace.Root(), "nested", "new.txt")
 		if err != nil || got != want {

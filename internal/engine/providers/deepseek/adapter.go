@@ -57,7 +57,10 @@ func toDeepSeekRequest(request providers.Request, defaultModel string) (sdk.Chat
 // toDeepSeekToolSchema parses a JSON object schema. Blank input describes an object with no declared properties.
 func toDeepSeekToolSchema(tool providers.ToolSpec) (sdk.FunctionParameters, error) {
 	if len(bytes.TrimSpace(tool.Parameters)) == 0 {
-		return sdk.FunctionParameters{"type": "object", "properties": map[string]any{}}, nil
+		return sdk.FunctionParameters{
+			"type":       "object",
+			"properties": map[string]any{},
+		}, nil
 	}
 	// Keep field values as raw JSON so even large integer constraints survive the round trip.
 	var fields map[string]json.RawMessage
@@ -125,7 +128,9 @@ func toDeepSeekMessages(message messages.Message) ([]sdk.ChatCompletionMessagePa
 	default:
 		return nil, fmt.Errorf("deepseek: unknown message role %q", message.Role)
 	}
-	return []sdk.ChatCompletionMessageParamUnion{converted}, nil
+	return []sdk.ChatCompletionMessageParamUnion{
+		converted,
+	}, nil
 }
 
 // normalizeToolArguments trims JSON arguments and uses an empty object for blank input.
@@ -138,7 +143,10 @@ func normalizeToolArguments(raw string) string {
 
 // extractReasoningDelta reads the reasoning_content and reasoning extensions in preference order.
 func extractReasoningDelta(fields map[string]respjson.Field) string {
-	for _, key := range []string{"reasoning_content", "reasoning"} {
+	for _, key := range []string{
+		"reasoning_content",
+		"reasoning",
+	} {
 		if field, ok := fields[key]; ok {
 			var value string
 			if err := json.Unmarshal([]byte(field.Raw()), &value); err == nil && value != "" {
@@ -151,23 +159,36 @@ func extractReasoningDelta(fields map[string]respjson.Field) string {
 
 // fromDeepSeekResponse assembles the assistant message from the completed stream.
 func fromDeepSeekResponse(accumulator *sdk.ChatCompletionAccumulator, reasoning string) messages.Message {
-	message := messages.Message{ID: messages.NewID("msg"), Role: messages.RoleAssistant, CreatedAt: time.Now().UTC()}
+	message := messages.Message{
+		ID:        messages.NewID("msg"),
+		Role:      messages.RoleAssistant,
+		CreatedAt: time.Now().UTC(),
+	}
 	// Reasoning precedes the selected reply's text and tool calls.
 	if reasoning != "" {
-		message.Parts = append(message.Parts, messages.Part{Type: messages.PartReasoning, Text: reasoning})
+		message.Parts = append(message.Parts, messages.Part{
+			Type: messages.PartReasoning,
+			Text: reasoning,
+		})
 	}
 	// A stream may finish without any choices.
 	if len(accumulator.Choices) > 0 {
 		reply := accumulator.Choices[0].Message
 		if reply.Content != "" {
-			message.Parts = append(message.Parts, messages.Part{Type: messages.PartText, Text: reply.Content})
+			message.Parts = append(message.Parts, messages.Part{
+				Type: messages.PartText,
+				Text: reply.Content,
+			})
 		}
 		for _, call := range reply.ToolCalls {
-			message.Parts = append(message.Parts, messages.Part{Type: messages.PartToolCall, ToolCall: &messages.ToolCall{
-				ID:        call.ID,
-				Name:      call.Function.Name,
-				Arguments: json.RawMessage(normalizeToolArguments(call.Function.Arguments)),
-			}})
+			message.Parts = append(message.Parts, messages.Part{
+				Type: messages.PartToolCall,
+				ToolCall: &messages.ToolCall{
+					ID:        call.ID,
+					Name:      call.Function.Name,
+					Arguments: json.RawMessage(normalizeToolArguments(call.Function.Arguments)),
+				},
+			})
 		}
 	}
 	// Leave usage unset unless the response reports a nonzero token count.

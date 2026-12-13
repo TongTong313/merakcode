@@ -82,7 +82,9 @@ func (c *Client) Stream(ctx context.Context, request providers.Request, onEvent 
 	}
 	// Request token usage in the final SSE chunk for context budget tracking.
 	if !c.disableIncludeUsage {
-		params.StreamOptions = sdk.ChatCompletionStreamOptionsParam{IncludeUsage: sdk.Bool(true)}
+		params.StreamOptions = sdk.ChatCompletionStreamOptionsParam{
+			IncludeUsage: sdk.Bool(true),
+		}
 	}
 
 	stream := c.completions.NewStreaming(ctx, params)
@@ -112,12 +114,18 @@ func (c *Client) Stream(ctx context.Context, request providers.Request, onEvent 
 			}
 			if delta := extractReasoningDelta(choice.Delta.JSON.ExtraFields); delta != "" {
 				reasoning.WriteString(delta)
-				if err := emit(providers.StreamEvent{Type: providers.EventReasoningDelta, Text: delta}); err != nil {
+				if err := emit(providers.StreamEvent{
+					Type: providers.EventReasoningDelta,
+					Text: delta,
+				}); err != nil {
 					return messages.Message{}, err
 				}
 			}
 			if delta := choice.Delta.Content; delta != "" {
-				if err := emit(providers.StreamEvent{Type: providers.EventTextDelta, Text: delta}); err != nil {
+				if err := emit(providers.StreamEvent{
+					Type: providers.EventTextDelta,
+					Text: delta,
+				}); err != nil {
 					return messages.Message{}, err
 				}
 			}
@@ -130,7 +138,10 @@ func (c *Client) Stream(ctx context.Context, request providers.Request, onEvent 
 	// Emit a separate usage copy before the final done event.
 	if message.Usage != nil {
 		usageCopy := *message.Usage
-		if err := emit(providers.StreamEvent{Type: providers.EventUsage, Usage: &usageCopy}); err != nil {
+		if err := emit(providers.StreamEvent{
+			Type:  providers.EventUsage,
+			Usage: &usageCopy,
+		}); err != nil {
 			return messages.Message{}, err
 		}
 	}
@@ -138,7 +149,10 @@ func (c *Client) Stream(ctx context.Context, request providers.Request, onEvent 
 	if len(accumulator.Choices) > 0 {
 		finishReason = accumulator.Choices[0].FinishReason
 	}
-	if err := emit(providers.StreamEvent{Type: providers.EventDone, FinishReason: finishReason}); err != nil {
+	if err := emit(providers.StreamEvent{
+		Type:         providers.EventDone,
+		FinishReason: finishReason,
+	}); err != nil {
 		return messages.Message{}, err
 	}
 	return message, nil

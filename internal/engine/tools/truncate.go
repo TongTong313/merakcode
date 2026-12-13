@@ -129,8 +129,11 @@ func fullOutput(text string) TruncateResult {
 		lines = strings.Count(strings.TrimSuffix(text, "\n"), "\n") + 1
 	}
 	return TruncateResult{
-		Content: text, TotalLines: lines, ShownLines: lines,
-		TotalBytes: len(text), ShownBytes: len(text),
+		Content:    text,
+		TotalLines: lines,
+		ShownLines: lines,
+		TotalBytes: len(text),
+		ShownBytes: len(text),
 	}
 }
 

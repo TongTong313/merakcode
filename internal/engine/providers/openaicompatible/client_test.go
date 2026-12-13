@@ -37,12 +37,21 @@ data: [DONE]
 `)
 	}))
 	defer server.Close()
-	client, err := openaicompatible.NewClient(openaicompatible.Config{BaseURL: server.URL + "/v1", AllowEmptyAPIKey: true})
+	client, err := openaicompatible.NewClient(openaicompatible.Config{
+		BaseURL:          server.URL + "/v1",
+		AllowEmptyAPIKey: true,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var events []providers.StreamEvent
-	request := providers.Request{Model: "local", Messages: []messages.Message{messages.NewUserText("hi")}, MaxTokens: 12}
+	request := providers.Request{
+		Model: "local",
+		Messages: []messages.Message{
+			messages.NewUserText("hi"),
+		},
+		MaxTokens: 12,
+	}
 	reply, err := client.Stream(t.Context(), request, func(event providers.StreamEvent) error {
 		events = append(events, event)
 		return nil
@@ -51,8 +60,14 @@ data: [DONE]
 		t.Fatal(err)
 	}
 	want := []providers.StreamEvent{
-		{Type: providers.EventTextDelta, Text: "hello"},
-		{Type: providers.EventDone, FinishReason: "stop"},
+		{
+			Type: providers.EventTextDelta,
+			Text: "hello",
+		},
+		{
+			Type:         providers.EventDone,
+			FinishReason: "stop",
+		},
 	}
 	if !reflect.DeepEqual(events, want) || reply.Role != messages.RoleAssistant || reply.TextContent() != "hello" || reply.ID == "" || reply.CreatedAt.IsZero() {
 		t.Fatalf("reply = %+v, events = %+v", reply, events)
@@ -64,9 +79,25 @@ func TestInvalidConfig(t *testing.T) {
 		config openaicompatible.Config
 		want   string
 	}{
-		{openaicompatible.Config{}, "openaicompatible: base url is required"},
-		{openaicompatible.Config{APIKey: "test-key", BaseURL: "http://localhost", MaxRetries: new(-1)}, "openaicompatible: max retries must be non-negative"},
-		{openaicompatible.Config{BaseURL: "local", APIKey: " "}, "openaicompatible: api key is required"},
+		{
+			openaicompatible.Config{},
+			"openaicompatible: base url is required",
+		},
+		{
+			openaicompatible.Config{
+				APIKey:     "test-key",
+				BaseURL:    "http://localhost",
+				MaxRetries: new(-1),
+			},
+			"openaicompatible: max retries must be non-negative",
+		},
+		{
+			openaicompatible.Config{
+				BaseURL: "local",
+				APIKey:  " ",
+			},
+			"openaicompatible: api key is required",
+		},
 	} {
 		if _, err := openaicompatible.NewClient(tc.config); err == nil || err.Error() != tc.want {
 			t.Errorf("want %q, got %v", tc.want, err)
@@ -89,7 +120,11 @@ func TestLocalGateway(t *testing.T) {
 		if body["model"] != "local" || body["max_completion_tokens"] != float64(7) {
 			t.Errorf("unexpected body: %v", body)
 		}
-		for _, key := range []string{"max_tokens", "stream_options", "temperature"} {
+		for _, key := range []string{
+			"max_tokens",
+			"stream_options",
+			"temperature",
+		} {
 			if _, ok := body[key]; ok {
 				t.Errorf("unexpected %s", key)
 			}
@@ -109,19 +144,31 @@ func TestLocalGateway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = client.Stream(t.Context(), providers.Request{MaxTokens: 7, Messages: []messages.Message{messages.NewUserText("hello")}}, nil); err != nil {
+	if _, err = client.Stream(t.Context(), providers.Request{
+		MaxTokens: 7,
+		Messages: []messages.Message{
+			messages.NewUserText("hello"),
+		},
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestModelRequired(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("sent request without model") }))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("sent request without model")
+	}))
 	defer server.Close()
-	client, err := openaicompatible.NewClient(openaicompatible.Config{BaseURL: server.URL, AllowEmptyAPIKey: true})
+	client, err := openaicompatible.NewClient(openaicompatible.Config{
+		BaseURL:          server.URL,
+		AllowEmptyAPIKey: true,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = client.Stream(t.Context(), providers.Request{Model: " "}, nil)
+	_, err = client.Stream(t.Context(), providers.Request{
+		Model: " ",
+	}, nil)
 	if err == nil || err.Error() != "openaicompatible: model is required" {
 		t.Errorf("expected missing model error, got %v", err)
 	}

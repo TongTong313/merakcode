@@ -16,11 +16,26 @@ func NewPool() (*providers.Pool, error) {
 		protocol providers.Protocol
 		build    providers.BuildFunc
 	}{
-		{providers.ProtocolOpenAI, buildOpenAIClient},
-		{providers.ProtocolBailian, buildBailianClient},
-		{providers.ProtocolSiliconFlow, buildSiliconFlowClient},
-		{providers.ProtocolDeepSeek, buildDeepSeekClient},
-		{providers.ProtocolOpenAICompatible, buildOpenAICompatibleClient},
+		{
+			protocol: providers.ProtocolOpenAI,
+			build:    buildOpenAIClient,
+		},
+		{
+			protocol: providers.ProtocolBailian,
+			build:    buildBailianClient,
+		},
+		{
+			protocol: providers.ProtocolSiliconFlow,
+			build:    buildSiliconFlowClient,
+		},
+		{
+			protocol: providers.ProtocolDeepSeek,
+			build:    buildDeepSeekClient,
+		},
+		{
+			protocol: providers.ProtocolOpenAICompatible,
+			build:    buildOpenAICompatibleClient,
+		},
 	}
 	for _, entry := range entries {
 		if err := pool.RegisterProtocol(entry.protocol, entry.build); err != nil {

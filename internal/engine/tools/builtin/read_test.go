@@ -77,7 +77,10 @@ func TestReadOffsetPastEnd(t *testing.T) {
 func TestReadRejectsNegativePagination(t *testing.T) {
 	workspace, reader := newReader(t)
 	writeFile(t, workspace, "notes", "one")
-	for _, field := range []string{"offset", "limit"} {
+	for _, field := range []string{
+		"offset",
+		"limit",
+	} {
 		got := read(t, reader, `{"path":"notes","`+field+`":-1}`)
 		if !got.IsError || !strings.Contains(got.Output, field) {
 			t.Errorf("negative %s: %+v", field, got)
@@ -88,7 +91,10 @@ func TestReadRejectsNegativePagination(t *testing.T) {
 func TestReadLineLimit(t *testing.T) {
 	workspace, reader := newReader(t)
 	writeFile(t, workspace, "notes", strings.Repeat("x\n", 2005))
-	for _, args := range []string{`{"path":"notes","limit":5000}`, `{"path":"notes","offset":0,"limit":0}`} {
+	for _, args := range []string{
+		`{"path":"notes","limit":5000}`,
+		`{"path":"notes","offset":0,"limit":0}`,
+	} {
 		got := read(t, reader, args)
 		if got.IsError || !strings.HasPrefix(got.Output, "1: x\n") ||
 			!strings.HasSuffix(got.Output, "\n2000: x\n[Showing lines 1-2000. More content remains; call read with offset=2001 to continue.]") {
@@ -103,7 +109,11 @@ func TestReadByteBudget(t *testing.T) {
 	prefix := strings.Repeat(line+"\n", 12)
 	// Twelve numbered lines use 48,050 bytes. Line 13 has 3,145 bytes left after its prefix and separator.
 	exactFit := strings.Repeat("界", 1000) + strings.Repeat("a", 145)
-	for _, tail := range []string{line, strings.Repeat(line+"\n", 4), exactFit + "x"} {
+	for _, tail := range []string{
+		line,
+		strings.Repeat(line+"\n", 4),
+		exactFit + "x",
+	} {
 		writeFile(t, workspace, "notes", prefix+tail)
 		got := read(t, reader, `{"path":"notes"}`)
 		body, hint, ok := strings.Cut(got.Output, "\n[")
@@ -127,7 +137,10 @@ func TestReadByteBudget(t *testing.T) {
 func TestReadLongLines(t *testing.T) {
 	workspace, reader := newReader(t)
 	full := strings.Repeat("🙂", 2000)
-	for _, line := range []string{strings.Repeat("界", 5000), strings.Repeat("🙂", 32000)} {
+	for _, line := range []string{
+		strings.Repeat("界", 5000),
+		strings.Repeat("🙂", 32000),
+	} {
 		writeFile(t, workspace, "notes", line+"\r\n"+full+"\r\n\nend")
 		got := read(t, reader, `{"path":"notes"}`)
 		want := "1: " + string([]rune(line)[:2000]) + "... [line truncated]\n2: " + full + "\n3: \n4: end"
@@ -171,8 +184,26 @@ func TestReadEmptyFile(t *testing.T) {
 
 func TestReadPathErrors(t *testing.T) {
 	_, reader := newReader(t)
-	for _, row := range []struct{ path, message string }{
-		{".", "use glob"}, {"missing", "does not exist"}, {"../escape.txt", "outside workspace"}, {"", "invalid workspace path"},
+	for _, row := range []struct {
+		path    string
+		message string
+	}{
+		{
+			".",
+			"use glob",
+		},
+		{
+			"missing",
+			"does not exist",
+		},
+		{
+			"../escape.txt",
+			"outside workspace",
+		},
+		{
+			"",
+			"invalid workspace path",
+		},
 	} {
 		got := read(t, reader, `{"path":"`+row.path+`"}`)
 		if !got.IsError || !strings.Contains(got.Output, row.message) {
@@ -197,16 +228,53 @@ func TestReadRejectsNamedPipe(t *testing.T) {
 
 func TestReadSnapshot(t *testing.T) {
 	for _, row := range []struct {
-		name, content, args string
-		success             bool
+		name    string
+		content string
+		args    string
+		success bool
 	}{
-		{"whole", "text", `{"path":"notes"}`, true},
-		{"page", "a\nb", `{"path":"notes","limit":1}`, true},
-		{"empty", "", `{"path":"notes"}`, true},
-		{"binary", "a\x00", `{"path":"notes"}`, false},
-		{"past end", "a", `{"path":"notes","offset":2}`, false},
-		{"empty past end", "", `{"path":"notes","offset":2}`, false},
-		{"invalid limit", "a", `{"path":"notes","limit":-1}`, false},
+		{
+			"whole",
+			"text",
+			`{"path":"notes"}`,
+			true,
+		},
+		{
+			"page",
+			"a\nb",
+			`{"path":"notes","limit":1}`,
+			true,
+		},
+		{
+			"empty",
+			"",
+			`{"path":"notes"}`,
+			true,
+		},
+		{
+			"binary",
+			"a\x00",
+			`{"path":"notes"}`,
+			false,
+		},
+		{
+			"past end",
+			"a",
+			`{"path":"notes","offset":2}`,
+			false,
+		},
+		{
+			"empty past end",
+			"",
+			`{"path":"notes","offset":2}`,
+			false,
+		},
+		{
+			"invalid limit",
+			"a",
+			`{"path":"notes","limit":-1}`,
+			false,
+		},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			workspace, reader := newReader(t)
@@ -242,7 +310,17 @@ func TestReadToolDefinition(t *testing.T) {
 	if definition.Name != "read" {
 		t.Fatalf("registered name = %q", definition.Name)
 	}
-	for _, word := range []string{"UTF-8", "2000", "50 KiB", "offset", "limit", "write", "edit", "binary", "glob"} {
+	for _, word := range []string{
+		"UTF-8",
+		"2000",
+		"50 KiB",
+		"offset",
+		"limit",
+		"write",
+		"edit",
+		"binary",
+		"glob",
+	} {
 		if !strings.Contains(definition.Description, word) {
 			t.Fatalf("missing %q in read description", word)
 		}
@@ -252,8 +330,10 @@ func TestReadToolDefinition(t *testing.T) {
 		Required             []string
 		AdditionalProperties *bool
 		Properties           map[string]struct {
-			Type, Description string
-			Minimum, Maximum  int
+			Type        string
+			Description string
+			Minimum     int
+			Maximum     int
 		}
 	}
 	if err := json.Unmarshal(definition.Parameters, &schema); err != nil {
@@ -263,7 +343,11 @@ func TestReadToolDefinition(t *testing.T) {
 		schema.AdditionalProperties == nil || *schema.AdditionalProperties || len(schema.Properties) != 3 {
 		t.Fatalf("unexpected read schema: %s", definition.Parameters)
 	}
-	for name, kind := range map[string]string{"path": "string", "offset": "integer", "limit": "integer"} {
+	for name, kind := range map[string]string{
+		"path":   "string",
+		"offset": "integer",
+		"limit":  "integer",
+	} {
 		field := schema.Properties[name]
 		if field.Type != kind || field.Description == "" || (kind == "integer" && field.Minimum != 1) {
 			t.Errorf("unexpected schema for %s: %+v", name, field)
@@ -303,17 +387,36 @@ func (c cancelAfterStart) Err() error {
 }
 
 func TestReadCanceledAfterStart(t *testing.T) {
-	for _, row := range []struct{ name, content, args string }{
-		{"long line", strings.Repeat("x", 200000), `{"path":"notes"}`},
-		{"skip long line", strings.Repeat("x", 200000) + "\nnext", `{"path":"notes","offset":2}`},
-		{"empty", "", `{"path":"notes"}`},
+	for _, row := range []struct {
+		name    string
+		content string
+		args    string
+	}{
+		{
+			"long line",
+			strings.Repeat("x", 200000),
+			`{"path":"notes"}`,
+		},
+		{
+			"skip long line",
+			strings.Repeat("x", 200000) + "\nnext",
+			`{"path":"notes","offset":2}`,
+		},
+		{
+			"empty",
+			"",
+			`{"path":"notes"}`,
+		},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			workspace, reader := newReader(t)
 			writeFile(t, workspace, "notes", row.content)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			got, err := reader.Execute(cancelAfterStart{ctx, cancel}, json.RawMessage(row.args))
+			got, err := reader.Execute(cancelAfterStart{
+				Context: ctx,
+				cancel:  cancel,
+			}, json.RawMessage(row.args))
 			if !errors.Is(err, context.Canceled) || got != (tools.Result{}) || workspace.CheckEditable("notes") == nil {
 				t.Fatalf("interrupted read returned %d bytes, error %v", len(got.Output), err)
 			}

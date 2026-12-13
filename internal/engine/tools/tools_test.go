@@ -15,14 +15,21 @@ type stubTool struct {
 	execute    func(context.Context, json.RawMessage) (tools.Result, error)
 }
 
-func (s stubTool) Definition() tools.Definition { return s.definition }
+func (s stubTool) Definition() tools.Definition {
+	return s.definition
+}
 
 func (s stubTool) Execute(ctx context.Context, args json.RawMessage) (tools.Result, error) {
 	return s.execute(ctx, args)
 }
 
 func toolWithSchema(name, parameters string) stubTool {
-	return stubTool{definition: tools.Definition{Name: name, Parameters: json.RawMessage(parameters)}}
+	return stubTool{
+		definition: tools.Definition{
+			Name:       name,
+			Parameters: json.RawMessage(parameters),
+		},
+	}
 }
 
 func TestPoolValidatesRegistrations(t *testing.T) {
@@ -30,21 +37,66 @@ func TestPoolValidatesRegistrations(t *testing.T) {
 		label string
 		tool  tools.Tool
 	}{
-		{"blank name", toolWithSchema("  ", "")},
-		{"duplicate name", toolWithSchema(" echo ", "")},
-		{"invalid JSON", toolWithSchema("new", "{bad")},
-		{"null schema", toolWithSchema("new", "null")},
-		{"non-object schema", toolWithSchema("new", "[]")},
-		{"missing type", toolWithSchema("new", "{}")},
-		{"array type", toolWithSchema("new", `{"type":"array"}`)},
-		{"properties array", toolWithSchema("new", `{"type":"object","properties":[]}`)},
-		{"null properties", toolWithSchema("new", `{"type":"object","properties":null}`)},
-		{"required string", toolWithSchema("new", `{"type":"object","required":"path"}`)},
-		{"null required", toolWithSchema("new", `{"type":"object","required":null}`)},
-		{"required number", toolWithSchema("new", `{"type":"object","required":[1]}`)},
-		{"null required field", toolWithSchema("new", `{"type":"object","required":["path",null]}`)},
-		{"blank required field", toolWithSchema("new", `{"type":"object","required":[" "]}`)},
-		{"nil tool", nil},
+		{
+			label: "blank name",
+			tool:  toolWithSchema("  ", ""),
+		},
+		{
+			label: "duplicate name",
+			tool:  toolWithSchema(" echo ", ""),
+		},
+		{
+			label: "invalid JSON",
+			tool:  toolWithSchema("new", "{bad"),
+		},
+		{
+			label: "null schema",
+			tool:  toolWithSchema("new", "null"),
+		},
+		{
+			label: "non-object schema",
+			tool:  toolWithSchema("new", "[]"),
+		},
+		{
+			label: "missing type",
+			tool:  toolWithSchema("new", "{}"),
+		},
+		{
+			label: "array type",
+			tool:  toolWithSchema("new", `{"type":"array"}`),
+		},
+		{
+			label: "properties array",
+			tool:  toolWithSchema("new", `{"type":"object","properties":[]}`),
+		},
+		{
+			label: "null properties",
+			tool:  toolWithSchema("new", `{"type":"object","properties":null}`),
+		},
+		{
+			label: "required string",
+			tool:  toolWithSchema("new", `{"type":"object","required":"path"}`),
+		},
+		{
+			label: "null required",
+			tool:  toolWithSchema("new", `{"type":"object","required":null}`),
+		},
+		{
+			label: "required number",
+			tool:  toolWithSchema("new", `{"type":"object","required":[1]}`),
+		},
+		{
+			label: "null required field",
+			tool:  toolWithSchema("new", `{"type":"object","required":["path",null]}`),
+		},
+		{
+			label: "blank required field",
+			tool:  toolWithSchema("new", `{"type":"object","required":[" "]}`),
+		},
+		{
+			label: "nil tool",
+			tool:  nil,
+		},
 	} {
 		t.Run(test.label, func(t *testing.T) {
 			pool := tools.NewPool()
@@ -68,11 +120,21 @@ func TestPoolAcceptsEmptyRegistration(t *testing.T) {
 func TestPoolNormalizesParameters(t *testing.T) {
 	const schema = `{"type":"object","properties":{"path":{}},"required":["path"]}`
 	for _, test := range []struct {
-		raw, want string
+		raw  string
+		want string
 	}{
-		{"", `{"type":"object","properties":{}}`},
-		{" \t\n", `{"type":"object","properties":{}}`},
-		{" " + schema + " ", schema},
+		{
+			raw:  "",
+			want: `{"type":"object","properties":{}}`,
+		},
+		{
+			raw:  " \t\n",
+			want: `{"type":"object","properties":{}}`,
+		},
+		{
+			raw:  " " + schema + " ",
+			want: schema,
+		},
 	} {
 		pool := tools.NewPool()
 		if err := pool.Register(toolWithSchema(" echo ", test.raw)); err != nil {
@@ -106,10 +168,22 @@ func TestPoolRegistersWholeBatchOrNothing(t *testing.T) {
 		label string
 		last  tools.Tool
 	}{
-		{"duplicate within batch", toolWithSchema(" new ", "")},
-		{"conflict with existing tool", toolWithSchema("existing", "")},
-		{"invalid tool in batch", nil},
-		{"typed nil tool pointer", (*stubTool)(nil)},
+		{
+			label: "duplicate within batch",
+			last:  toolWithSchema(" new ", ""),
+		},
+		{
+			label: "conflict with existing tool",
+			last:  toolWithSchema("existing", ""),
+		},
+		{
+			label: "invalid tool in batch",
+			last:  nil,
+		},
+		{
+			label: "typed nil tool pointer",
+			last:  (*stubTool)(nil),
+		},
 	} {
 		t.Run(test.label, func(t *testing.T) {
 			pool := tools.NewPool()
@@ -127,7 +201,10 @@ func TestPoolRegistersWholeBatchOrNothing(t *testing.T) {
 			if got := pool.Definitions(); !reflect.DeepEqual(got, before) {
 				t.Fatalf("failed registration changed the pool: %+v", got)
 			}
-			if result, err := pool.Execute(t.Context(), "existing", nil); err != nil || result != (tools.Result{Output: "still available"}) {
+			wantResult := tools.Result{
+				Output: "still available",
+			}
+			if result, err := pool.Execute(t.Context(), "existing", nil); err != nil || result != wantResult {
 				t.Fatalf("existing tool after failed registration = %+v, %v", result, err)
 			}
 		})
@@ -142,10 +219,16 @@ func TestConcurrentRegistrationsWithSharedName(t *testing.T) {
 	}
 	start := make(chan struct{})
 	results := make(chan registration, 2)
-	for _, name := range []string{"first", "second"} {
+	for _, name := range []string{
+		"first",
+		"second",
+	} {
 		go func() {
 			<-start
-			results <- registration{name, pool.Register(toolWithSchema(name, ""), toolWithSchema("shared", ""))}
+			results <- registration{
+				name: name,
+				err:  pool.Register(toolWithSchema(name, ""), toolWithSchema("shared", "")),
+			}
 		}()
 	}
 	close(start)
@@ -196,7 +279,12 @@ func TestPoolReturnsSortedIndependentDefinitions(t *testing.T) {
 			t.Errorf("editing the returned menu changed the stored schema: %s", definition.Parameters)
 		}
 	}
-	if !reflect.DeepEqual(names, []string{"edit", "read", "write"}) {
+	wantNames := []string{
+		"edit",
+		"read",
+		"write",
+	}
+	if !reflect.DeepEqual(names, wantNames) {
 		t.Fatalf("menu names in order = %v", names)
 	}
 }
@@ -215,13 +303,20 @@ func TestPoolExecuteForwardsToolOutcome(t *testing.T) {
 		if err := ctx.Err(); err != nil {
 			return tools.Result{}, err
 		}
-		return tools.Result{Output: "missing path", IsError: true}, nil
+		return tools.Result{
+			Output:  "missing path",
+			IsError: true,
+		}, nil
 	}
 	if err := pool.Register(echo); err != nil {
 		t.Fatal(err)
 	}
+	wantResult := tools.Result{
+		Output:  "missing path",
+		IsError: true,
+	}
 	result, err := pool.Execute(t.Context(), " echo ", nil)
-	if err != nil || result != (tools.Result{Output: "missing path", IsError: true}) {
+	if err != nil || result != wantResult {
 		t.Fatalf("recoverable tool failure = %+v, %v", result, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -243,16 +338,56 @@ func TestDecodeArgsReturnsObjectOrCleanZero(t *testing.T) {
 		want      arguments
 		wantError bool
 	}{
-		{label: "object", raw: json.RawMessage(` {"path":"file.txt","count":2} `), want: arguments{"file.txt", 2}},
-		{label: "nil"},
-		{label: "blank", raw: json.RawMessage(" \r\n\t")},
-		{label: "array", raw: json.RawMessage(`[]`), wantError: true},
-		{label: "string", raw: json.RawMessage(`"file.txt"`), wantError: true},
-		{label: "null", raw: json.RawMessage(`null`), wantError: true},
-		{label: "malformed", raw: json.RawMessage(`{bad`), wantError: true},
-		{label: "wrong type after valid field", raw: json.RawMessage(`{"path":"file.txt","count":"two"}`), wantError: true},
-		{label: "trailing object", raw: json.RawMessage(`{"path":"file.txt"}{}`), wantError: true},
-		{label: "trailing garbage", raw: json.RawMessage(`{"path":"file.txt"}!`), wantError: true},
+		{
+			label: "object",
+			raw:   json.RawMessage(` {"path":"file.txt","count":2} `),
+			want: arguments{
+				Path:  "file.txt",
+				Count: 2,
+			},
+		},
+		{
+			label: "nil",
+		},
+		{
+			label: "blank",
+			raw:   json.RawMessage(" \r\n\t"),
+		},
+		{
+			label:     "array",
+			raw:       json.RawMessage(`[]`),
+			wantError: true,
+		},
+		{
+			label:     "string",
+			raw:       json.RawMessage(`"file.txt"`),
+			wantError: true,
+		},
+		{
+			label:     "null",
+			raw:       json.RawMessage(`null`),
+			wantError: true,
+		},
+		{
+			label:     "malformed",
+			raw:       json.RawMessage(`{bad`),
+			wantError: true,
+		},
+		{
+			label:     "wrong type after valid field",
+			raw:       json.RawMessage(`{"path":"file.txt","count":"two"}`),
+			wantError: true,
+		},
+		{
+			label:     "trailing object",
+			raw:       json.RawMessage(`{"path":"file.txt"}{}`),
+			wantError: true,
+		},
+		{
+			label:     "trailing garbage",
+			raw:       json.RawMessage(`{"path":"file.txt"}!`),
+			wantError: true,
+		},
 	} {
 		t.Run(test.label, func(t *testing.T) {
 			got, err := tools.DecodeArgs[arguments](test.raw)
@@ -271,25 +406,35 @@ func TestDecodeArgsReturnsObjectOrCleanZero(t *testing.T) {
 
 func TestPoolDispatchesRegisteredTool(t *testing.T) {
 	definition := tools.Definition{
-		Name: "echo", Description: "Echo the arguments",
-		Parameters: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}}}`),
+		Name:        "echo",
+		Description: "Echo the arguments",
+		Parameters:  json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}}}`),
 	}
-	echo := stubTool{definition: definition, execute: func(ctx context.Context, args json.RawMessage) (tools.Result, error) {
-		if ctx != t.Context() {
-			t.Fatal("tool received a different context")
-		}
-		return tools.TextResult(string(args)), nil
-	}}
+	echo := stubTool{
+		definition: definition,
+		execute: func(ctx context.Context, args json.RawMessage) (tools.Result, error) {
+			if ctx != t.Context() {
+				t.Fatal("tool received a different context")
+			}
+			return tools.TextResult(string(args)), nil
+		},
+	}
 	pool := tools.NewPool()
 	if err := pool.Register(echo); err != nil {
 		t.Fatal(err)
 	}
-	if got := pool.Definitions(); !reflect.DeepEqual(got, []tools.Definition{definition}) {
+	wantDefinitions := []tools.Definition{
+		definition,
+	}
+	if got := pool.Definitions(); !reflect.DeepEqual(got, wantDefinitions) {
 		t.Fatalf("Definitions() = %+v, want %+v", got, definition)
 	}
 	args := json.RawMessage(`{ "text": "hello" }`)
 	result, err := pool.Execute(t.Context(), "echo", args)
-	if err != nil || result != (tools.Result{Output: string(args)}) {
+	wantResult := tools.Result{
+		Output: string(args),
+	}
+	if err != nil || result != wantResult {
 		t.Fatalf("Execute() = %+v, %v", result, err)
 	}
 }

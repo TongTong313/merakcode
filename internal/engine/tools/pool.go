@@ -26,7 +26,9 @@ type Pool struct {
 
 // NewPool creates an empty tool pool.
 func NewPool() *Pool {
-	return &Pool{tools: make(map[string]poolEntry)}
+	return &Pool{
+		tools: make(map[string]poolEntry),
+	}
 }
 
 // Register adds all tools together. An invalid tool or duplicate name leaves the pool unchanged.
@@ -44,7 +46,10 @@ func (p *Pool) Register(items ...Tool) error {
 		if _, exists := staged[definition.Name]; exists {
 			return fmt.Errorf("tools: duplicate tool %q", definition.Name)
 		}
-		staged[definition.Name] = poolEntry{definition: definition, tool: tool}
+		staged[definition.Name] = poolEntry{
+			definition: definition,
+			tool:       tool,
+		}
 	}
 
 	p.mu.Lock()

@@ -1,13 +1,16 @@
 package builtin
 
 import (
+	"bufio"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -33,17 +36,22 @@ type globMatch struct {
 
 // GlobTool finds workspace files by name, most recently modified first.
 type GlobTool struct {
-	workspace *workspaces.Workspace
+	workspace   *workspaces.Workspace
+	ripgrepPath string
 }
 
 var _ tools.Tool = (*GlobTool)(nil)
 
-// NewGlobTool binds a file finder to a workspace and rejects nil.
-func NewGlobTool(workspace *workspaces.Workspace) (*GlobTool, error) {
+// NewGlobTool requires a workspace and uses ripgrep only for an absolute executable path.
+// An empty or unusable path selects the built-in Go walker.
+func NewGlobTool(workspace *workspaces.Workspace, ripgrepPath string) (*GlobTool, error) {
 	if workspace == nil {
 		return nil, errors.New("builtin: workspace is required")
 	}
-	return &GlobTool{workspace: workspace}, nil
+	return &GlobTool{
+		workspace:   workspace,
+		ripgrepPath: strings.TrimSpace(ripgrepPath),
+	}, nil
 }
 
 // Definition describes the glob tool to its caller.
@@ -51,6 +59,7 @@ func (g *GlobTool) Definition() tools.Definition {
 	return tools.Definition{
 		Name: "glob",
 		Description: "Find files in the workspace matching a glob pattern (supports *, ?, [...], {a,b}, and ** recursive segments). " +
+			"Uses ripgrep when available (respecting .gitignore) and falls back to a built-in matcher without .gitignore support. " +
 			"Skips .git and node_modules directories unless selected as the search root. " +
 			"Returns up to 200 workspace-relative paths, most recently modified first.",
 		Parameters: json.RawMessage(`{
@@ -106,8 +115,11 @@ func (g *GlobTool) Execute(ctx context.Context, args json.RawMessage) (tools.Res
 		return tools.ErrorResult("path %q is not a directory", searchLabel), nil
 	}
 
-	matches, err := g.walkGlobMatches(ctx, searchRoot, pattern)
-	// Cancellation stops the caller's task, unlike a recoverable directory error.
+	matches, usedRipgrep := g.searchWithRipgrep(ctx, searchRoot, pattern)
+	if !usedRipgrep && ctx.Err() == nil {
+		matches, err = g.walkGlobMatches(ctx, searchRoot, pattern)
+	}
+	// Cancellation takes precedence over partial results and traversal errors.
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return tools.Result{}, ctxErr
 	}
@@ -141,6 +153,97 @@ func (g *GlobTool) Execute(ctx context.Context, args json.RawMessage) (tools.Res
 		output += fmt.Sprintf("\n[Showing %d of %d matches; narrow pattern or path to see more.]", truncated.ShownLines, total)
 	}
 	return tools.TextResult(output), nil
+}
+
+// searchWithRipgrep returns false when the Go walker should retry the search.
+func (g *GlobTool) searchWithRipgrep(
+	ctx context.Context,
+	searchRoot, pattern string,
+) ([]globMatch, bool) {
+	// Never let os/exec look up a program name on PATH.
+	if !filepath.IsAbs(g.ripgrepPath) {
+		return nil, false
+	}
+
+	// Positive globs override ignore rules in ripgrep. Leave pattern matching to doublestar.
+	command := exec.CommandContext(
+		ctx,
+		g.ripgrepPath,
+		"--files",
+		"--hidden",
+		"--no-config",
+		"--null",
+		"--glob=!.git",
+		"--glob=!node_modules",
+	)
+	command.Dir = searchRoot
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		return nil, false
+	}
+	if err := command.Start(); err != nil {
+		return nil, false
+	}
+
+	var matches []globMatch
+	reader := bufio.NewReader(stdout)
+	for {
+		// CommandContext stops the process. Discard buffered paths without more disk I/O.
+		if ctx.Err() != nil {
+			_ = command.Wait()
+			return nil, false
+		}
+		record, readErr := reader.ReadString(0)
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			_ = command.Process.Kill()
+			_ = command.Wait()
+			return nil, false
+		}
+		// Match relative to the search root before resolving links or reading metadata.
+		entryPath := strings.TrimSuffix(record, "\x00")
+		slashPath := strings.TrimPrefix(filepath.ToSlash(entryPath), "./")
+		if slashPath == "" || !doublestar.MatchUnvalidated(pattern, slashPath) {
+			continue
+		}
+		if match, ok := g.collectRipgrepMatch(searchRoot, slashPath); ok {
+			matches = append(matches, match)
+		}
+	}
+
+	err = command.Wait()
+	if err == nil {
+		return matches, true
+	}
+	// Exit code 1 means no candidates. Rescanning would reintroduce ignored files.
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return nil, true
+	}
+	return nil, false
+}
+
+// collectRipgrepMatch accepts only local candidates that resolve to regular workspace files.
+func (g *GlobTool) collectRipgrepMatch(searchRoot, slashPath string) (globMatch, bool) {
+	relativePath := filepath.FromSlash(slashPath)
+	if !filepath.IsLocal(relativePath) {
+		return globMatch{}, false
+	}
+	fullPath := filepath.Join(searchRoot, relativePath)
+	modTime, ok := g.resolvedFileModTime(fullPath)
+	if !ok {
+		return globMatch{}, false
+	}
+	displayPath, err := g.workspace.RelPath(fullPath)
+	if err != nil {
+		return globMatch{}, false
+	}
+	return globMatch{
+		relativePath: displayPath,
+		modTime:      modTime,
+	}, true
 }
 
 // walkGlobMatches collects matching files under searchRoot.
@@ -180,7 +283,10 @@ func (g *GlobTool) walkGlobMatches(ctx context.Context, searchRoot, pattern stri
 		if err != nil {
 			return nil
 		}
-		matches = append(matches, globMatch{relativePath: displayPath, modTime: modTime})
+		matches = append(matches, globMatch{
+			relativePath: displayPath,
+			modTime:      modTime,
+		})
 		return nil
 	})
 	return matches, err
@@ -189,7 +295,7 @@ func (g *GlobTool) walkGlobMatches(ctx context.Context, searchRoot, pattern stri
 // entryModTime looks up metadata only for matched files, skipping special or vanished entries.
 func (g *GlobTool) entryModTime(current string, entry fs.DirEntry) (time.Time, bool) {
 	if entry.Type()&fs.ModeSymlink != 0 {
-		return g.symlinkModTime(current)
+		return g.resolvedFileModTime(current)
 	}
 	if !entry.Type().IsRegular() {
 		return time.Time{}, false
@@ -201,8 +307,8 @@ func (g *GlobTool) entryModTime(current string, entry fs.DirEntry) (time.Time, b
 	return info.ModTime(), true
 }
 
-// symlinkModTime uses the target's timestamp only for regular files inside the workspace.
-func (g *GlobTool) symlinkModTime(current string) (time.Time, bool) {
+// resolvedFileModTime follows links, including parent directories, and accepts only regular workspace files.
+func (g *GlobTool) resolvedFileModTime(current string) (time.Time, bool) {
 	target, err := g.workspace.ResolvePath(current)
 	if err != nil {
 		return time.Time{}, false
