@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -54,20 +55,22 @@ func (f *grepGlobFilter) matches(relativePath string) bool {
 	return doublestar.MatchUnvalidated(f.pattern, relativePath)
 }
 
-// GrepTool searches workspace files for lines matching a regular expression.
+// GrepTool searches workspace files with RE2, optionally using ripgrep to list files.
 type GrepTool struct {
-	workspace *workspaces.Workspace
+	workspace   *workspaces.Workspace
+	ripgrepPath string
 }
 
 var _ tools.Tool = (*GrepTool)(nil)
 
-// NewGrepTool binds a search tool to a non-nil workspace.
-func NewGrepTool(workspace *workspaces.Workspace) (*GrepTool, error) {
+// NewGrepTool requires a workspace and accepts an optional absolute path to ripgrep.
+func NewGrepTool(workspace *workspaces.Workspace, ripgrepPath string) (*GrepTool, error) {
 	if workspace == nil {
 		return nil, errors.New("builtin: workspace is required")
 	}
 	return &GrepTool{
-		workspace: workspace,
+		workspace:   workspace,
+		ripgrepPath: strings.TrimSpace(ripgrepPath),
 	}, nil
 }
 
@@ -77,6 +80,7 @@ func (g *GrepTool) Definition() tools.Definition {
 		Name: "grep",
 		Description: "Search UTF-8 text in a workspace file or directory with an RE2 regular expression. " +
 			"Supports an optional glob filter and case_insensitive matching. " +
+			"Directory searches use ripgrep when available (respecting .gitignore) and fall back to a built-in walker without .gitignore support. " +
 			"Skips .git and node_modules (unless selected as path), binary files, and files over 4 MiB. " +
 			"Returns up to 100 matches or 50 KiB in relpath:line:text format, truncating lines over 300 characters.",
 		Parameters: json.RawMessage(`{
@@ -168,7 +172,17 @@ func (g *GrepTool) Execute(ctx context.Context, args json.RawMessage) (result to
 	}
 	var scanErr error
 	if info.IsDir() {
-		scanErr = g.walkGrepMatches(ctx, searchTarget, filter, collector)
+		ripgrepResults, usedRipgrep := g.searchWithRipgrep(
+			ctx,
+			searchTarget,
+			filter,
+			matcher,
+		)
+		if usedRipgrep {
+			collector = ripgrepResults
+		} else if ctx.Err() == nil {
+			scanErr = g.walkGrepMatches(ctx, searchTarget, filter, collector)
+		}
 	} else {
 		// Opening a FIFO may block indefinitely while waiting for a writer.
 		if !info.Mode().IsRegular() {
@@ -281,6 +295,131 @@ func (g *GrepTool) resolveScannableFile(current string, entry fs.DirEntry) (stri
 	}
 	info, err := entry.Info()
 	return current, err == nil && info.Mode().IsRegular() && info.Size() <= maxGrepFileBytes
+}
+
+// searchWithRipgrep reports whether the listing can be used, including an empty result.
+func (g *GrepTool) searchWithRipgrep(
+	ctx context.Context,
+	searchTarget string,
+	filter *grepGlobFilter,
+	matcher *regexp.Regexp,
+) (*grepCollector, bool) {
+	// Never let os/exec look up a program name on PATH.
+	if !filepath.IsAbs(g.ripgrepPath) {
+		return nil, false
+	}
+
+	// Sort before applying the output limit. Positive globs would override ignore rules.
+	command := exec.CommandContext(
+		ctx,
+		g.ripgrepPath,
+		"--files",
+		"--hidden",
+		"--no-config",
+		"--null",
+		"--sort=path",
+		"--glob=!.git",
+		"--glob=!node_modules",
+	)
+	command.Dir = searchTarget
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		return nil, false
+	}
+	if err := command.Start(); err != nil {
+		return nil, false
+	}
+
+	// Keep partial matches out of the Go walk if ripgrep fails midway.
+	collector := &grepCollector{matcher: matcher}
+	scanErr := g.scanRipgrepFiles(
+		ctx,
+		bufio.NewReader(stdout),
+		searchTarget,
+		filter,
+		collector,
+	)
+
+	// Stop the writer before waiting if we stopped reading its pipe early.
+	if scanErr != nil {
+		_ = command.Process.Kill()
+	}
+	waitErr := command.Wait()
+	if errors.Is(scanErr, errGrepLimitReached) {
+		return collector, true
+	}
+	if scanErr != nil || ctx.Err() != nil {
+		return nil, false
+	}
+	if waitErr == nil {
+		return collector, true
+	}
+	// Exit code 1 means no candidates. Retrying would bring back ignored files.
+	var exitErr *exec.ExitError
+	if errors.As(waitErr, &exitErr) && exitErr.ExitCode() == 1 {
+		return collector, true
+	}
+	return nil, false
+}
+
+// scanRipgrepFiles reads NUL-delimited paths and applies the same filter and scanner as the Go walk.
+func (g *GrepTool) scanRipgrepFiles(
+	ctx context.Context,
+	reader *bufio.Reader,
+	searchTarget string,
+	filter *grepGlobFilter,
+	collector *grepCollector,
+) error {
+	for {
+		// CommandContext stops the child, but its pipe may still hold buffered paths.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		record, err := reader.ReadString(0)
+		// EOF is clean only between records. A partial path invalidates the listing.
+		if errors.Is(err, io.EOF) && record == "" {
+			return ctx.Err()
+		}
+		if err != nil {
+			return err
+		}
+
+		name := strings.TrimSuffix(record, "\x00")
+		slashPath := strings.TrimPrefix(filepath.ToSlash(name), "./")
+		if slashPath == "" || !filter.matches(slashPath) {
+			continue
+		}
+		target, displayPath, ok := g.resolveRipgrepFile(searchTarget, slashPath)
+		if !ok {
+			continue
+		}
+		// Skip files that disappeared or became unreadable after listing.
+		err = collector.scanFile(ctx, target, displayPath)
+		if errors.Is(err, errGrepLimitReached) {
+			return err
+		}
+	}
+}
+
+// resolveRipgrepFile accepts only local paths to regular files within the size limit.
+func (g *GrepTool) resolveRipgrepFile(searchTarget, slashPath string) (string, string, bool) {
+	relativePath := filepath.FromSlash(slashPath)
+	if !filepath.IsLocal(relativePath) {
+		return "", "", false
+	}
+	fullPath := filepath.Join(searchTarget, relativePath)
+	// Resolve links in both the file name and its parent directories before reading.
+	target, err := g.workspace.ResolvePath(fullPath)
+	if err != nil {
+		return "", "", false
+	}
+	// Check before opening: a named pipe can block waiting for a writer.
+	info, err := os.Stat(target)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxGrepFileBytes {
+		return "", "", false
+	}
+	displayPath, err := g.workspace.RelPath(fullPath)
+	return target, displayPath, err == nil
 }
 
 type grepCollector struct {

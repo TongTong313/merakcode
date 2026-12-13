@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/TongTong313/merakcode/internal/engine/tools"
@@ -20,8 +21,13 @@ import (
 
 func newGrep(t *testing.T) (*workspaces.Workspace, *builtin.GrepTool) {
 	t.Helper()
+	return newGrepWithRipgrep(t, "")
+}
+
+func newGrepWithRipgrep(t *testing.T, ripgrepPath string) (*workspaces.Workspace, *builtin.GrepTool) {
+	t.Helper()
 	workspace := newWorkspace(t)
-	search, err := builtin.NewGrepTool(workspace)
+	search, err := builtin.NewGrepTool(workspace, ripgrepPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +382,7 @@ func TestGrepInvalidArguments(t *testing.T) {
 }
 
 func TestGrepRequiresWorkspace(t *testing.T) {
-	if search, err := builtin.NewGrepTool(nil); err == nil || search != nil {
+	if search, err := builtin.NewGrepTool(nil, ""); err == nil || search != nil {
 		t.Fatalf("nil workspace: %v, %v", search, err)
 	}
 }
@@ -388,7 +394,7 @@ func TestGrepToolDefinition(t *testing.T) {
 		t.Fatalf("name = %q", definition.Name)
 	}
 	for _, term := range []string{
-		"RE2", "file", "directory", "glob", "case_insensitive", ".git", "node_modules",
+		"RE2", "file", "directory", "glob", "case_insensitive", "ripgrep", ".gitignore", ".git", "node_modules",
 		"binary", "4 MiB", "100", "50 KiB", "300", "relpath:line:text",
 	} {
 		if !strings.Contains(definition.Description, term) {
@@ -500,4 +506,209 @@ func TestGrepCanceledAfterStart(t *testing.T) {
 			requireGrepCanceled(t, search, interrupted, `{"pattern":"hit","path":"`+name+`"}`)
 		})
 	}
+}
+
+func TestGrepRipgrepStartFailureFallsBack(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing-rg")
+	workspace, search := newGrepWithRipgrep(t, missing)
+	writeGrepFiles(t, workspace, "main.go", "sub/app.go")
+	requireGrepOutput(t, search, `{"pattern":"hit"}`, "main.go:1:hit\nsub/app.go:1:hit")
+}
+
+func TestGrepRipgrep(t *testing.T) {
+	ripgrepPath := buildFakeRipgrep(t)
+
+	t.Run("UsesOnlyListedFiles", func(t *testing.T) {
+		workspace, search := newGrepWithRipgrep(t, ripgrepPath)
+		writeGrepFiles(t, workspace, "main.go", "other.go")
+		writeFile(t, workspace, "rg-files", "main.go\x00")
+		requireGrepOutput(t, search, `{"pattern":"hit"}`, "main.go:1:hit")
+	})
+
+	t.Run("FiltersListedFiles", func(t *testing.T) {
+		workspace, search := newGrepWithRipgrep(t, ripgrepPath)
+		writeGrepFiles(t, workspace, "README.md", "main.go", "pkg/sub/a.go", "!notes.go", "other.go")
+		candidates := "README.md\x00./main.go\x00" + filepath.FromSlash("pkg/sub/a.go") + "\x00!notes.go\x00"
+		writeFile(t, workspace, "rg-files", candidates)
+
+		requireGrepOutput(t, search, `{"pattern":"hit","glob":"*.go"}`,
+			"main.go:1:hit\npkg/sub/a.go:1:hit\n!notes.go:1:hit")
+		requireGrepOutput(t, search, `{"pattern":"hit","glob":"./*.go"}`, "main.go:1:hit\n!notes.go:1:hit")
+		requireGrepOutput(t, search, `{"pattern":"hit","glob":"pkg/**/*.go"}`, "pkg/sub/a.go:1:hit")
+		requireGrepOutput(t, search, `{"pattern":"hit","glob":"!notes.go"}`, "!notes.go:1:hit")
+		requireGrepOutput(t, search, `{"pattern":"hit","glob":"other.go"}`, "(no matches found)")
+	})
+
+	t.Run("SearchDirectory", func(t *testing.T) {
+		workspace, search := newGrepWithRipgrep(t, ripgrepPath)
+		writeGrepFiles(t, workspace, "sub/app.go", "sub/other.go")
+		// Only a process started in sub can read this list.
+		writeFile(t, workspace, "sub/rg-files", "app.go\x00")
+		requireGrepOutput(t, search, `{"pattern":"hit","path":"sub"}`, "sub/app.go:1:hit")
+	})
+
+	t.Run("ExplicitFileBypassesIgnoreRules", func(t *testing.T) {
+		workspace, search := newGrepWithRipgrep(t, ripgrepPath)
+		writeGrepFiles(t, workspace, "main.go")
+		writeFile(t, workspace, "rg-files", "")
+		writeFile(t, workspace, "rg-status", "1")
+
+		requireGrepOutput(t, search, `{"pattern":"hit"}`, "(no matches found)")
+		requireGrepOutput(t, search, `{"pattern":"hit","path":"main.go"}`, "main.go:1:hit")
+	})
+
+	t.Run("RejectsUnsafeCandidates", func(t *testing.T) {
+		workspace, search := newGrepWithRipgrep(t, ripgrepPath)
+		writeGrepFiles(t, workspace, "escape.go", "sub/main.go", "sub/absolute.go", "sub/dir.go/child.go")
+		writeFile(t, workspace, "sub/large.go", "hit\n"+strings.Repeat("x", 4<<20))
+		candidates := strings.Join([]string{
+			"../escape.go",
+			filepath.Join(workspace.Root(), "sub", "absolute.go"),
+			"dir.go",
+			"large.go",
+			"missing.go",
+			"main.go",
+		}, "\x00") + "\x00"
+		writeFile(t, workspace, "sub/rg-files", candidates)
+		requireGrepOutput(t, search, `{"pattern":"hit","path":"sub"}`, "sub/main.go:1:hit")
+	})
+
+	t.Run("RejectsEscapingSymlinks", func(t *testing.T) {
+		workspace, search := newGrepWithRipgrep(t, ripgrepPath)
+		writeGrepFiles(t, workspace, "main.go", "other.go")
+		outside := t.TempDir()
+		secret := filepath.Join(outside, "secret.go")
+		if err := os.WriteFile(secret, []byte("hit"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for name, target := range map[string]string{
+			"link.go": secret,
+			"linkdir": outside,
+		} {
+			if err := os.Symlink(target, filepath.Join(workspace.Root(), name)); err != nil {
+				if runtime.GOOS == "windows" {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+				t.Fatal(err)
+			}
+		}
+		writeFile(t, workspace, "rg-files", "link.go\x00linkdir/secret.go\x00main.go\x00")
+		requireGrepOutput(t, search, `{"pattern":"hit"}`, "main.go:1:hit")
+	})
+
+	t.Run("RequiresAbsolutePath", func(t *testing.T) {
+		for _, executable := range []string{"", "  ", "rg"} {
+			workspace, search := newGrepWithRipgrep(t, executable)
+			writeGrepFiles(t, workspace, "main.go", "ignored.go")
+			writeFile(t, workspace, ".ignore", "ignored.go\n")
+			requireGrepOutput(t, search, `{"pattern":"hit"}`, "ignored.go:1:hit\nmain.go:1:hit")
+		}
+
+		workspace, search := newGrepWithRipgrep(t, "  "+ripgrepPath+"  ")
+		writeGrepFiles(t, workspace, "main.go", "ignored.go")
+		writeFile(t, workspace, "rg-files", "main.go\x00")
+		requireGrepOutput(t, search, `{"pattern":"hit"}`, "main.go:1:hit")
+	})
+
+	t.Run("EmptyListDoesNotRescan", func(t *testing.T) {
+		workspace, search := newGrepWithRipgrep(t, ripgrepPath)
+		writeGrepFiles(t, workspace, "sub/ignored.go")
+		writeFile(t, workspace, "sub/rg-files", "")
+		for _, code := range []string{"0", "1"} {
+			writeFile(t, workspace, "sub/rg-status", code)
+			requireGrepOutput(t, search, `{"pattern":"hit","path":"sub","glob":"*.go"}`, "(no matches found)")
+		}
+	})
+
+	t.Run("DiscardsMatchesOnFailure", func(t *testing.T) {
+		workspace, search := newGrepWithRipgrep(t, ripgrepPath)
+		writeGrepFiles(t, workspace, "main.go", "other.go")
+		writeFile(t, workspace, "rg-files", "main.go\x00")
+		for _, code := range []string{"2", "7"} {
+			writeFile(t, workspace, "rg-status", code)
+			requireGrepOutput(t, search, `{"pattern":"hit"}`, "main.go:1:hit\nother.go:1:hit")
+		}
+	})
+
+	t.Run("DiscardsMatchesOnTruncatedPath", func(t *testing.T) {
+		workspace, search := newGrepWithRipgrep(t, ripgrepPath)
+		writeGrepFiles(t, workspace, "main.go", "other.go")
+		writeFile(t, workspace, "rg-files", "main.go\x00oth")
+		requireGrepOutput(t, search, `{"pattern":"hit"}`, "main.go:1:hit\nother.go:1:hit")
+	})
+
+	t.Run("StopsStreamingAtLimit", func(t *testing.T) {
+		workspace, search := newGrepWithRipgrep(t, ripgrepPath)
+		writeGrepFiles(t, workspace, "a.go")
+		writeFile(t, workspace, "main.go", strings.Repeat("hit\n", 101))
+		writeFile(t, workspace, "rg-files", "main.go\x00")
+		writeFile(t, workspace, "rg-status", "stream")
+
+		// The child never exits on its own. Bound the wait if early stopping breaks.
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		got, err := search.Execute(ctx, json.RawMessage(`{"pattern":"hit"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, truncated := strings.CutSuffix(got.Output, grepLimitNotice)
+		lines := strings.Split(body, "\n")
+		if got.IsError || !truncated || len(lines) != 100 || lines[0] != "main.go:1:hit" || lines[99] != "main.go:100:hit" {
+			t.Fatalf("unexpected streaming result: %d lines, truncated=%t, first=%q", len(lines), truncated, lines[0])
+		}
+	})
+
+	t.Run("CanceledDuringSearch", func(t *testing.T) {
+		workspace, search := newGrepWithRipgrep(t, ripgrepPath)
+		writeFile(t, workspace, "main.go", "miss\n")
+		writeFile(t, workspace, "rg-files", "main.go\x00")
+		writeFile(t, workspace, "rg-status", "stream")
+
+		// Wait for the child to write a record before canceling the search.
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		go func() {
+			ticker := time.NewTicker(10 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					if _, err := os.Stat(filepath.Join(workspace.Root(), "started")); err == nil {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+		requireGrepCanceled(t, search, ctx, `{"pattern":"hit"}`)
+	})
+}
+
+func TestGrepRealRipgrep(t *testing.T) {
+	ripgrepPath, err := exec.LookPath("rg")
+	if err != nil {
+		t.Skip("ripgrep is not installed")
+	}
+	workspace, search := newGrepWithRipgrep(t, ripgrepPath)
+	writeGrepFiles(t, workspace,
+		"main.go",
+		"ignored.go",
+		"dist/bundle.go",
+		".github/ci.go",
+		".git/config.go",
+		"node_modules/pkg/a.go",
+	)
+	writeFile(t, workspace, ".gitignore", "ignored.go\ndist/\n")
+
+	requireGrepOutput(t, search, `{"pattern":"hit","glob":"*.go"}`, ".github/ci.go:1:hit\nmain.go:1:hit")
+	requireGrepOutput(t, search, `{"pattern":"hit","path":"ignored.go"}`, "ignored.go:1:hit")
+	requireGrepOutput(t, search, `{"pattern":"hit","path":".git"}`, ".git/config.go:1:hit")
+	requireGrepOutput(t, search, `{"pattern":"hit","path":"node_modules"}`, "node_modules/pkg/a.go:1:hit")
+
+	writeFile(t, workspace, "lines.go", "hello\r\n中文Hello\nhello\r")
+	requireGrepOutput(t, search, `{"pattern":"hello$","glob":"*.go"}`, "lines.go:1:hello")
+	requireGrepOutput(t, search, `{"pattern":"hello\\r$","glob":"*.go"}`, "lines.go:3:hello\r")
+	requireGrepOutput(t, search, `{"pattern":"\\bHello\\b","glob":"*.go"}`, "lines.go:2:中文Hello")
 }
